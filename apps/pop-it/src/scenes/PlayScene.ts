@@ -358,6 +358,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /** Hračka sa po každom popnutí prekreslí ako nový obrázok, preto sa dotyk viaže znova. */
+  // Skúška, či push na túto vetvu znova nasadí živé stránky.
   private bindPopInput(): void {
     this.toy.setInteractive();
     this.toy.off("pointerdown");
