@@ -568,41 +568,144 @@ function splitUnicorn(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array
   return { pieces: piecesWithMasks(silhouette, owners, 5), owners };
 }
 
-/** Kvet: päť lupienkov. Stonka patrí k spodným lupienkom. */
+function isFlowerYellow(data: Uint8ClampedArray, i: number): boolean {
+  const r = data[i * 4]!;
+  const g = data[i * 4 + 1]!;
+  const b = data[i * 4 + 2]!;
+  return r > 200 && g > 160 && b < 160 && g > b + 30;
+}
+
+function isFlowerStem(data: Uint8ClampedArray, i: number): boolean {
+  const r = data[i * 4]!;
+  const g = data[i * 4 + 1]!;
+  const b = data[i * 4 + 2]!;
+  return g > r + 10 && g > b + 10;
+}
+
+function flowerCenter(mask: ImageData, silhouette: Uint8Array): Point {
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  for (let i = 0; i < silhouette.length; i++) {
+    if (!silhouette[i] || !isFlowerYellow(mask.data, i)) continue;
+    sx += i % W;
+    sy += Math.floor(i / W);
+    n += 1;
+  }
+  if (n < 40) return { x: 150, y: 118 };
+  return { x: sx / n, y: sy / n };
+}
+
+/** Zárezy medzi lupienkami: lokálne minimá polomeru hlavy kvetu. */
+function flowerValleys(mask: ImageData, silhouette: Uint8Array, center: Point): number[] {
+  const samples = 720;
+  const radii = new Float64Array(samples);
+  for (let s = 0; s < samples; s++) {
+    const angle = -Math.PI + (s / samples) * Math.PI * 2;
+    let rad = 0;
+    for (let t = 1; t < 180; t++) {
+      const x = Math.round(center.x + Math.cos(angle) * t);
+      const y = Math.round(center.y + Math.sin(angle) * t);
+      if (x < 0 || y < 0 || x >= W || y >= H) break;
+      const i = y * W + x;
+      if (!silhouette[i] || isFlowerStem(mask.data, i)) break;
+      rad = t;
+    }
+    radii[s] = rad;
+  }
+  const smooth = new Float64Array(samples);
+  const k = 11;
+  for (let s = 0; s < samples; s++) {
+    let sum = 0;
+    for (let d = -k; d <= k; d++) sum += radii[(s + d + samples) % samples]!;
+    smooth[s] = sum / (k * 2 + 1);
+  }
+  const candidates: number[] = [];
+  for (let s = 0; s < samples; s++) {
+    let lowest = true;
+    for (let d = -8; d <= 8; d++) {
+      if (smooth[(s + d + samples) % samples]! < smooth[s]!) lowest = false;
+    }
+    if (lowest && smooth[s]! < 85) candidates.push(s);
+  }
+  const clusters: number[][] = [];
+  for (const s of candidates) {
+    const last = clusters[clusters.length - 1];
+    if (!last || s - last[last.length - 1]! > 15) clusters.push([s]);
+    else last.push(s);
+  }
+  if (clusters.length > 1) {
+    const first = clusters[0]!;
+    const last = clusters[clusters.length - 1]!;
+    if (first[0] === 0 && last[last.length - 1]! > samples - 20) {
+      clusters[0] = [...last, ...first];
+      clusters.pop();
+    }
+  }
+  const valleys = clusters.map((cluster) => {
+    let best = cluster[0]!;
+    for (const s of cluster) {
+      if (smooth[s]! < smooth[best]!) best = s;
+    }
+    return -Math.PI + (best / samples) * Math.PI * 2;
+  });
+  valleys.sort((a, b) => a - b);
+  return valleys;
+}
+
+function sectorOf(angle: number, valleys: number[]): number {
+  for (let i = 0; i < valleys.length; i++) {
+    const a0 = valleys[i]!;
+    const a1 = i === valleys.length - 1 ? valleys[0]! + Math.PI * 2 : valleys[i + 1]!;
+    let a = angle;
+    if (a < a0) a += Math.PI * 2;
+    if (a >= a0 && a < a1) return i;
+  }
+  return 0;
+}
+
+function petalIdForMid(mid: number): number {
+  const targets = [-Math.PI / 2, Math.PI, -0.3, 2.2, 0.9];
+  let best = 0;
+  let bestDist = Infinity;
+  targets.forEach((target, index) => {
+    let dist = Math.abs(mid - target);
+    if (dist > Math.PI) dist = Math.PI * 2 - dist;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = index;
+    }
+  });
+  return best;
+}
+
+/** Kvet: celý lupienok s výsekom stredu. Stonka patrí k spodným lupienkom. */
 function splitFive(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array } {
   const silhouette = maskBits(mask);
-  const centers = [
-    [150, 56],
-    [91, 99],
-    [210, 100],
-    [114, 166],
-    [187, 166],
-  ] as const;
+  const center = flowerCenter(mask, silhouette);
+  const valleys = flowerValleys(mask, silhouette, center);
   const owners = new Int16Array(W * H);
   owners.fill(-1);
+  const cuts = valleys.length === 5 ? valleys : [-2.2, -0.91, 0.31, 1.56, 2.83];
+  const sectorPetal = cuts.map((a0, index) => {
+    const a1 = index === cuts.length - 1 ? cuts[0]! + Math.PI * 2 : cuts[index + 1]!;
+    let mid = (a0 + a1) / 2;
+    if (mid > Math.PI) mid -= Math.PI * 2;
+    return petalIdForMid(mid);
+  });
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (!silhouette[i]) continue;
-      const r = mask.data[i * 4]!;
-      const g = mask.data[i * 4 + 1]!;
-      const b = mask.data[i * 4 + 2]!;
-      if (g > r + 10 && g > b + 10 && y > 175) {
-        owners[i] = x < 150 ? 3 : 4;
+      if (isFlowerStem(mask.data, i) && y > center.y + 18) {
+        owners[i] = x < center.x ? 3 : 4;
         continue;
       }
-      let best = 0;
-      let bestDist = Infinity;
-      centers.forEach(([cx, cy], index) => {
-        const dist = (x - cx) ** 2 + (y - cy) ** 2;
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = index;
-        }
-      });
-      owners[i] = best;
+      const sector = sectorOf(Math.atan2(y - center.y, x - center.x), cuts);
+      owners[i] = sectorPetal[sector] ?? 0;
     }
   }
+  fillUnknown(silhouette, owners);
   return { pieces: piecesWithMasks(silhouette, owners, 5), owners };
 }
 
