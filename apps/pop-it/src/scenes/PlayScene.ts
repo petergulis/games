@@ -354,7 +354,13 @@ export class PlayScene extends Phaser.Scene {
     this.hud.setVisible(true);
     this.refreshHud();
     this.drawToy();
+    this.bindPopInput();
+  }
+
+  /** Hračka sa po každom popnutí prekreslí ako nový obrázok, preto sa dotyk viaže znova. */
+  private bindPopInput(): void {
     this.toy.setInteractive();
+    this.toy.off("pointerdown");
     this.toy.on("pointerdown", (pointer: Phaser.Input.Pointer) => {
       if (this.phase !== "pop") return;
       const localX = (pointer.x - this.toyX) / (this.toy.displayWidth / 300) + 150;
@@ -398,7 +404,7 @@ export class PlayScene extends Phaser.Scene {
     });
     this.drawToy();
     if (this.phase === "pop") {
-      this.toy.setInteractive();
+      this.bindPopInput();
     }
     if (this.popped.size === this.shape.bubbles.length) this.finishPop();
   }
