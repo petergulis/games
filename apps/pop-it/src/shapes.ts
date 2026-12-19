@@ -7,6 +7,7 @@ export type Bubble = {
   y: number;
   r: number;
   color: string;
+  pieceId?: string;
 };
 
 export type PieceDef = {
@@ -214,34 +215,230 @@ function splitGrid(
   return pieces;
 }
 
-/** Jednorožec: hlava, chrbát, zadok, brucho, nohy — každý dielik ostane čitateľný. */
-function splitUnicorn(box: { minX: number; minY: number; maxX: number; maxY: number }): PieceDef[] {
-  const pad = 12;
-  const headX = box.minX + (box.maxX - box.minX) * 0.38;
-  const rearX = box.minX + (box.maxX - box.minX) * 0.7;
-  const midY = box.minY + (box.maxY - box.minY) * 0.58;
-  return [
-    { id: "p0", polygon: rect(box.minX - pad, box.minY - pad, headX, box.maxY + pad), tint: "" },
-    { id: "p1", polygon: rect(headX, box.minY - pad, rearX, midY), tint: "" },
-    { id: "p2", polygon: rect(rearX, box.minY - pad, box.maxX + pad, midY), tint: "" },
-    { id: "p3", polygon: rect(headX, midY, rearX, box.maxY + pad), tint: "" },
-    { id: "p4", polygon: rect(rearX, midY, box.maxX + pad, box.maxY + pad), tint: "" },
-  ];
+function maskBits(data: ImageData): Uint8Array {
+  const bits = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) bits[i] = data.data[i * 4 + 3]! > 20 ? 1 : 0;
+  return bits;
 }
 
-/** 2 hore + 3 dole: veľké dieliky aj pri piatich kusoch. */
-function splitFive(box: { minX: number; minY: number; maxX: number; maxY: number }): PieceDef[] {
-  const pad = 10;
-  const midY = box.minY + (box.maxY - box.minY) * 0.46;
-  const midX = (box.minX + box.maxX) / 2;
-  const third = (box.maxX - box.minX) / 3;
-  return [
-    { id: "p0", polygon: rect(box.minX - pad, box.minY - pad, midX, midY), tint: "" },
-    { id: "p1", polygon: rect(midX, box.minY - pad, box.maxX + pad, midY), tint: "" },
-    { id: "p2", polygon: rect(box.minX - pad, midY, box.minX + third, box.maxY + pad), tint: "" },
-    { id: "p3", polygon: rect(box.minX + third, midY, box.minX + third * 2, box.maxY + pad), tint: "" },
-    { id: "p4", polygon: rect(box.minX + third * 2, midY, box.maxX + pad, box.maxY + pad), tint: "" },
-  ];
+function dilateRegion(silhouette: Uint8Array, region: Uint8Array, radius: number): Uint8Array {
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (!silhouette[y * W + x]) continue;
+      let hit = false;
+      for (let dy = -radius; dy <= radius && !hit; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          if (region[ny * W + nx]) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) out[y * W + x] = 1;
+    }
+  }
+  return out;
+}
+
+function keepLargest(mask: Uint8Array): Uint8Array {
+  const seen = new Uint8Array(W * H);
+  let best: number[] = [];
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || seen[i]) continue;
+    const stack = [i];
+    const cells: number[] = [];
+    seen[i] = 1;
+    while (stack.length) {
+      const cur = stack.pop()!;
+      cells.push(cur);
+      const x = cur % W;
+      const y = (cur - x) / W;
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (!mask[ni] || seen[ni]) continue;
+        seen[ni] = 1;
+        stack.push(ni);
+      }
+    }
+    if (cells.length > best.length) best = cells;
+  }
+  const out = new Uint8Array(W * H);
+  for (const cell of best) out[cell] = 1;
+  return out;
+}
+
+function traceContour(mask: Uint8Array): Point[] {
+  let startX = -1;
+  let startY = -1;
+  for (let y = 0; y < H && startX < 0; y++) {
+    for (let x = 0; x < W; x++) {
+      if (mask[y * W + x]) {
+        startX = x;
+        startY = y;
+        break;
+      }
+    }
+  }
+  if (startX < 0) return [];
+
+  const dirs = [
+    [1, 0],
+    [1, 1],
+    [0, 1],
+    [-1, 1],
+    [-1, 0],
+    [-1, -1],
+    [0, -1],
+    [1, -1],
+  ] as const;
+  const points: Point[] = [];
+  let x = startX;
+  let y = startY;
+  let dir = 0;
+  const limit = W * H * 4;
+  for (let step = 0; step < limit; step++) {
+    points.push({ x, y });
+    let found = false;
+    for (let i = 0; i < 8; i++) {
+      const nextDir = (dir + 6 + i) % 8;
+      const nx = x + dirs[nextDir]![0];
+      const ny = y + dirs[nextDir]![1];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      if (!mask[ny * W + nx]) continue;
+      x = nx;
+      y = ny;
+      dir = nextDir;
+      found = true;
+      break;
+    }
+    if (!found) break;
+    if (x === startX && y === startY && points.length > 2) break;
+  }
+  return simplifyContour(points, 1.15);
+}
+
+function simplifyContour(points: Point[], epsilon: number): Point[] {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [start, end] = stack.pop()!;
+    const a = points[start]!;
+    const b = points[end]!;
+    let maxDist = 0;
+    let index = start;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    for (let i = start + 1; i < end; i++) {
+      const p = points[i]!;
+      const dist = Math.abs(dy * p.x - dx * p.y + b.x * a.y - b.y * a.x) / len;
+      if (dist > maxDist) {
+        maxDist = dist;
+        index = i;
+      }
+    }
+    if (maxDist > epsilon) {
+      keep[index] = 1;
+      stack.push([start, index], [index, end]);
+    }
+  }
+  return points.filter((_, i) => keep[i] === 1);
+}
+
+function piecesFromRegions(
+  silhouette: Uint8Array,
+  owners: Int16Array,
+  count: number,
+): PieceDef[] {
+  const pieces: PieceDef[] = [];
+  for (let id = 0; id < count; id++) {
+    const region = new Uint8Array(W * H);
+    for (let i = 0; i < owners.length; i++) region[i] = owners[i] === id ? 1 : 0;
+    const grown = keepLargest(dilateRegion(silhouette, region, 2));
+    const polygon = traceContour(grown);
+    pieces.push({
+      id: `p${id}`,
+      polygon: polygon.length >= 3 ? polygon : rect(0, 0, W, H),
+      tint: "",
+    });
+  }
+  return pieces;
+}
+
+function ownerAt(owners: Int16Array, x: number, y: number): number {
+  const ix = Math.max(0, Math.min(W - 1, Math.round(x)));
+  const iy = Math.max(0, Math.min(H - 1, Math.round(y)));
+  return owners[iy * W + ix] ?? -1;
+}
+
+/** Jednorožec: hlava, predok tela, chvost, zadok a nohy. Rez ide po obryse. */
+function splitUnicorn(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array } {
+  const silhouette = maskBits(mask);
+  const owners = new Int16Array(W * H);
+  owners.fill(-1);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (!silhouette[y * W + x]) continue;
+      const headLimit = 126 + Math.sin((y - 36) / 22) * 14;
+      const legTop = 196 + Math.sin(x / 16) * 9;
+      const tailEdge = 228 + Math.sin(y / 13) * 10;
+      const bodySplit = 176 + Math.sin(y / 15) * 12;
+      let id = 1;
+      if (x < headLimit && y < 204) id = 0;
+      else if (y >= legTop) id = 4;
+      else if (x >= tailEdge) id = 2;
+      else if (x >= bodySplit) id = 3;
+      owners[y * W + x] = id;
+    }
+  }
+  return { pieces: piecesFromRegions(silhouette, owners, 5), owners };
+}
+
+/** Kvet: štyri lupienkové dieliky a stonka. Rezy sledujú lupienky, nie biely kríž. */
+function splitFive(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array } {
+  const silhouette = maskBits(mask);
+  const owners = new Int16Array(W * H);
+  owners.fill(-1);
+  const centers = Array.from({ length: 6 }, (_, i) => {
+    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+    return { x: 150 + Math.cos(a) * 52, y: 128 + Math.sin(a) * 52, petal: i };
+  });
+  const petalPiece = [0, 1, 2, 4, 3, 0];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (!silhouette[y * W + x]) continue;
+      if (y > 176 && Math.abs(x - 150) < 18) {
+        owners[y * W + x] = 4;
+        continue;
+      }
+      let best = 0;
+      let bestDist = Infinity;
+      for (const center of centers) {
+        const dist = Math.hypot(x - center.x, y - center.y);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = center.petal;
+        }
+      }
+      owners[y * W + x] = petalPiece[best]!;
+    }
+  }
+  return { pieces: piecesFromRegions(silhouette, owners, 5), owners };
 }
 
 type Build = {
@@ -262,20 +459,30 @@ type Build = {
 function buildShape(spec: Build): ShapeDef {
   const mask = silhouetteCanvas(spec.draw);
   const box = silhouetteBounds(mask);
+  const shaped =
+    spec.split === "unicorn" ? splitUnicorn(mask) : spec.split === "five" ? splitFive(mask) : null;
   const pieces = (
-    spec.split === "unicorn"
-      ? splitUnicorn(box)
-      : spec.split === "five"
-        ? splitFive(box)
-        : spec.split === "v"
-          ? splitVertical(box, spec.pieceCount)
-          : spec.split === "h"
-            ? splitHorizontal(box, spec.pieceCount)
-            : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount)
+    shaped
+      ? shaped.pieces
+      : spec.split === "v"
+        ? splitVertical(box, spec.pieceCount)
+        : spec.split === "h"
+          ? splitHorizontal(box, spec.pieceCount)
+          : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount)
   ).map((piece, index) => ({
     ...piece,
     tint: PIECE_TINTS[index % PIECE_TINTS.length]!,
   }));
+  const bubbles = bubblesFromMask(mask, spec.spacing ?? 32, spec.radius ?? 13)
+    .filter((bubble) => !spec.skipBubble?.(bubble.x, bubble.y))
+    .map((bubble) => {
+      if (shaped) {
+        const owner = ownerAt(shaped.owners, bubble.x, bubble.y);
+        return { ...bubble, pieceId: `p${owner >= 0 ? owner : 0}` };
+      }
+      const owner = pieces.find((piece) => pointInPoly(bubble, piece.polygon));
+      return { ...bubble, pieceId: owner?.id ?? pieces[0]!.id };
+    });
   return {
     id: spec.id,
     name: spec.name,
@@ -285,9 +492,7 @@ function buildShape(spec: Build): ShapeDef {
     paint: spec.paint,
     decorate: spec.decorate,
     pieces,
-    bubbles: bubblesFromMask(mask, spec.spacing ?? 32, spec.radius ?? 13).filter(
-      (bubble) => !spec.skipBubble?.(bubble.x, bubble.y),
-    ),
+    bubbles,
   };
 }
 

@@ -137,7 +137,9 @@ function drawSoftBody(
 }
 
 function bubblesForPiece(shape: ShapeDef, piece: PieceDef): Bubble[] {
-  return shape.bubbles.filter((bubble) => pointInPoly(bubble, piece.polygon));
+  return shape.bubbles.filter((bubble) =>
+    bubble.pieceId ? bubble.pieceId === piece.id : pointInPoly(bubble, piece.polygon),
+  );
 }
 
 export function drawToy(

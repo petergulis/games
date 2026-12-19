@@ -133,14 +133,14 @@ export class PlayScene extends Phaser.Scene {
   ): { item: T; x: number; y: number; scale: number }[] {
     const head = rendered.find((item) => item.piece.id === "p0") ?? rendered[0]!;
     const byId = (id: string) => rendered.find((item) => item.piece.id === id)!;
-    const topRow = [byId("p1"), byId("p2")];
-    const bottomRow = [byId("p3"), byId("p4")];
+    const topRow = [byId("p1"), byId("p3")];
+    const bottomRow = [byId("p2"), byId("p4")];
     const gap = 14;
-    const areaLeft = 38;
-    const areaRight = 352;
+    const areaLeft = 34;
+    const areaRight = 356;
     const areaH = areaBottom - areaTop;
 
-    const headScale = Math.min(1.02, areaH / head.height, 118 / head.width);
+    const headScale = Math.min(1.05, areaH / head.height, 112 / head.width);
     const headW = head.width * headScale;
     const headX = areaLeft + headW / 2;
     const headY = areaTop + areaH / 2;
