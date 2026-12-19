@@ -12,6 +12,7 @@ import {
 import {
   renderBackground,
   renderFullToy,
+  renderGlow,
   renderPiece,
   renderPuzzleToy,
   renderTrayCloud,
@@ -56,8 +57,9 @@ export class PlayScene extends Phaser.Scene {
   private hintGlow?: Phaser.GameObjects.Arc;
   private idleAt = 0;
   private toyX = 195;
-  private toyY = 292;
+  private toyY = 286;
   private tray?: Phaser.GameObjects.Image;
+  private glow?: Phaser.GameObjects.Image;
 
   constructor() {
     super("play");
@@ -117,21 +119,17 @@ export class PlayScene extends Phaser.Scene {
         : renderFullToy(this.shape, this.popped);
     this.textures.addCanvas(key, canvas);
     if (this.toy) this.toy.destroy();
-    this.toy = this.add.image(this.toyX, this.toyY, key).setDisplaySize(312, 292);
+    this.toy = this.add.image(this.toyX, this.toyY, key).setDisplaySize(328, 306).setDepth(3);
     this.toy.setData("key", key);
   }
 
   private spawnPieces(): void {
     const count = this.shape.pieces.length;
-    const trayW = 360;
-    const trayH = count > 3 ? 214 : 168;
+    const trayW = 372;
+    const trayH = count > 3 ? 236 : 188;
     const trayY = 724;
-    if (!this.textures.exists("tray-cloud")) {
-      this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
-    } else {
-      this.textures.remove("tray-cloud");
-      this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
-    }
+    if (this.textures.exists("tray-cloud")) this.textures.remove("tray-cloud");
+    this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
     this.tray?.destroy();
     this.tray = this.add.image(195, trayY, "tray-cloud").setDepth(1);
     this.pieces = [];
@@ -144,28 +142,31 @@ export class PlayScene extends Phaser.Scene {
       return { piece, key, width: art.width, height: art.height };
     });
 
+    const gap = 20;
+    const areaTop = 556;
+    const areaBottom = 808;
+    const areaH = areaBottom - areaTop;
+
+    type Slot = { item: (typeof rendered)[number]; x: number; y: number; scale: number };
+    const slots: Slot[] = [];
     const rows =
       count <= 3
         ? [rendered]
         : count === 4
           ? [rendered.slice(0, 2), rendered.slice(2)]
-          : [rendered.slice(0, 2), rendered.slice(2)];
-    const gap = 14;
-    const innerW = 328;
-    const innerH = trayH - 40;
-    const rowGap = 12;
+          : [rendered.slice(0, 2), rendered.slice(2, 5)];
+    const rowGap = 18;
+    const innerW = 346;
     const rowHeights = rows.map((row) => Math.max(...row.map((item) => item.height)));
     const contentWidths = rows.map((row) => row.reduce((sum, item) => sum + item.width, 0));
     const scale = Math.min(
-      1,
+      1.08,
       ...rows.map((row, i) => (innerW - gap * (row.length - 1)) / contentWidths[i]!),
-      (innerH - rowGap * (rows.length - 1)) / rowHeights.reduce((sum, h) => sum + h, 0),
+      (areaH - rowGap * (rows.length - 1)) / rowHeights.reduce((sum, h) => sum + h, 0),
     );
-
     const totalH =
       rowHeights.reduce((sum, h) => sum + h, 0) * scale + rowGap * (rows.length - 1);
-    let cursorY = trayY - totalH / 2;
-
+    let cursorY = areaTop + (areaH - totalH) / 2;
     rows.forEach((row, rowIndex) => {
       const rowH = rowHeights[rowIndex]! * scale;
       const rowW = contentWidths[rowIndex]! * scale + gap * (row.length - 1);
@@ -173,52 +174,55 @@ export class PlayScene extends Phaser.Scene {
       const homeY = cursorY + rowH / 2;
       row.forEach((item) => {
         const drawW = item.width * scale;
-        const homeX = cursorX + drawW / 2;
+        slots.push({ item, x: cursorX + drawW / 2, y: homeY, scale });
         cursorX += drawW + gap;
-
-        const sprite = this.add
-          .image(homeX, homeY, item.key)
-          .setScale(scale)
-          .setDepth(5)
-          .setInteractive({ useHandCursor: true });
-        this.input.setDraggable(sprite);
-
-        const center = pieceCenter(item.piece);
-        const slotX = this.toyX + (center.x - 150) * (312 / 300);
-        const slotY = this.toyY + (center.y - 140) * (292 / 280);
-
-        const view: PieceView = {
-          id: item.piece.id,
-          sprite,
-          homeX,
-          homeY,
-          slotX,
-          slotY,
-          placed: false,
-        };
-        this.pieces.push(view);
-
-        sprite.on("dragstart", () => {
-          if (view.placed || this.phase !== "puzzle") return;
-          sprite.setScale(scale * 1.08);
-          sprite.setDepth(20);
-          gameAudio.playClick();
-        });
-        sprite.on("drag", (_pointer: Phaser.Input.Pointer, dragX: number, dragY: number) => {
-          if (view.placed || this.phase !== "puzzle") return;
-          sprite.setPosition(dragX, dragY);
-        });
-        sprite.on("dragend", () => {
-          if (view.placed || this.phase !== "puzzle") return;
-          sprite.setScale(scale);
-          sprite.setDepth(5);
-          const dist = Phaser.Math.Distance.Between(sprite.x, sprite.y, view.slotX, view.slotY);
-          if (dist <= SNAP) this.snapPiece(view);
-          else this.returnPiece(view);
-        });
       });
       cursorY += rowH + rowGap;
     });
+
+    for (const slot of slots) {
+      const { item, scale } = slot;
+      const sprite = this.add
+        .image(slot.x, slot.y, item.key)
+        .setScale(scale)
+        .setDepth(8)
+        .setInteractive({ useHandCursor: true });
+      this.input.setDraggable(sprite);
+
+      const center = pieceCenter(item.piece);
+      const slotX = this.toyX + (center.x - 150) * (328 / 300);
+      const slotY = this.toyY + (center.y - 140) * (306 / 280);
+
+      const view: PieceView = {
+        id: item.piece.id,
+        sprite,
+        homeX: slot.x,
+        homeY: slot.y,
+        slotX,
+        slotY,
+        placed: false,
+      };
+      this.pieces.push(view);
+
+      sprite.on("dragstart", () => {
+        if (view.placed || this.phase !== "puzzle") return;
+        sprite.setScale(scale * 1.08);
+        sprite.setDepth(20);
+        gameAudio.playClick();
+      });
+      sprite.on("drag", (_pointer: Phaser.Input.Pointer, dragX: number, dragY: number) => {
+        if (view.placed || this.phase !== "puzzle") return;
+        sprite.setPosition(dragX, dragY);
+      });
+      sprite.on("dragend", () => {
+        if (view.placed || this.phase !== "puzzle") return;
+        sprite.setScale(scale);
+        sprite.setDepth(8);
+        const dist = Phaser.Math.Distance.Between(sprite.x, sprite.y, view.slotX, view.slotY);
+        if (dist <= SNAP) this.snapPiece(view);
+        else this.returnPiece(view);
+      });
+    }
   }
 
   private snapPiece(view: PieceView): void {
@@ -266,6 +270,7 @@ export class PlayScene extends Phaser.Scene {
     this.phase = "pop";
     this.overlay?.destroy();
     this.overlay = null;
+    this.tray?.setVisible(true);
     this.hud.setVisible(true);
     this.refreshHud();
     this.drawToy();
@@ -291,9 +296,9 @@ export class PlayScene extends Phaser.Scene {
     const spark = this.add.circle(
       this.toyX + (bubble.x - 150) * (this.toy.displayWidth / 300),
       this.toyY + (bubble.y - 140) * (this.toy.displayHeight / 280),
-      10,
+      12,
       0xffffff,
-      0.9,
+      0.95,
     );
     this.tweens.add({
       targets: spark,
@@ -324,40 +329,71 @@ export class PlayScene extends Phaser.Scene {
     const layer = this.add.container(0, 0).setDepth(40);
     this.overlay = layer;
 
-    for (let i = 0; i < 18; i++) {
-      const bit = this.add.rectangle(
-        Phaser.Math.Between(20, width - 20),
-        Phaser.Math.Between(-40, 80),
-        10,
-        14,
-        Phaser.Display.Color.HexStringToColor(
-          ["#F4A29A", "#8FCBF0", "#C9B6EA", "#F6D98A", "#BFE3D4"][i % 5]!,
-        ).color,
-      );
+    for (let i = 0; i < 28; i++) {
+      const color = Phaser.Display.Color.HexStringToColor(
+        ["#F4A29A", "#8FCBF0", "#C9B6EA", "#F6D98A", "#BFE3D4", "#F4A0AE"][i % 6]!,
+      ).color;
+      const bit =
+        i % 3 === 0
+          ? this.add.circle(Phaser.Math.Between(16, width - 16), Phaser.Math.Between(-50, 40), 6, color)
+          : this.add.rectangle(
+              Phaser.Math.Between(16, width - 16),
+              Phaser.Math.Between(-50, 60),
+              11,
+              15,
+              color,
+            );
       layer.add(bit);
       this.tweens.add({
         targets: bit,
-        y: height + 20,
-        angle: Phaser.Math.Between(-80, 80),
-        duration: Phaser.Math.Between(1400, 2200),
-        delay: i * 40,
+        y: height + 24,
+        angle: Phaser.Math.Between(-90, 90),
+        duration: Phaser.Math.Between(1600, 2600),
+        delay: i * 28,
       });
     }
 
+    if (!this.textures.exists("toy-glow")) {
+      this.textures.addCanvas("toy-glow", renderGlow(360, 300));
+    }
+    this.glow?.destroy();
+    this.glow = this.add
+      .image(this.toyX, this.toyY + 8, "toy-glow")
+      .setDisplaySize(420, 340)
+      .setDepth(2)
+      .setAlpha(1);
+    this.toy.setDepth(3);
+    this.tweens.add({
+      targets: this.glow,
+      alpha: 0.45,
+      scaleX: 1.08,
+      scaleY: 1.08,
+      duration: 700,
+      yoyo: true,
+      repeat: -1,
+    });
     this.tweens.add({
       targets: this.toy,
       scale: 1.06,
       duration: 280,
       yoyo: true,
     });
+    this.tray?.setVisible(false);
 
     if (withNext) {
       const btn = this.add.container(width / 2, height - 92);
       const pill = this.add.graphics();
+      pill.fillStyle(0xd88980, 0.32);
+      pill.fillRoundedRect(-118, -28, 236, 78, 39);
       pill.fillStyle(0xf3a39a, 1);
-      pill.fillRoundedRect(-110, -36, 220, 72, 36);
-      const hit = this.add.rectangle(0, 0, 220, 72, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-      const arrow = this.add.triangle(8, 0, -18, -16, -18, 16, 22, 0, 0xffffff);
+      pill.fillRoundedRect(-118, -36, 236, 76, 38);
+      pill.fillStyle(0xffffff, 0.22);
+      pill.fillRoundedRect(-96, -30, 120, 16, 8);
+      const hit = this.add.rectangle(0, 0, 236, 76, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
+      const arrow = this.add.graphics();
+      arrow.fillStyle(0xffffff, 1);
+      arrow.fillRoundedRect(-28, -7, 42, 14, 7);
+      arrow.fillTriangle(8, -18, 8, 18, 34, 0);
       btn.add([pill, hit, arrow]);
       layer.add(btn);
       hit.on("pointerup", () => this.nextShape());
@@ -374,28 +410,32 @@ export class PlayScene extends Phaser.Scene {
   private drawHud(): void {
     const makePill = (x: number, withStar: boolean) => {
       const g = this.add.graphics();
-      g.fillStyle(0xfff9f1, 0.95);
-      g.fillRoundedRect(x - 78, 28, 156, 52, 26);
+      g.fillStyle(0xc9b8a4, 0.28);
+      g.fillRoundedRect(x - 86, 36, 172, 58, 29);
+      g.fillStyle(0xfff9f1, 1);
+      g.fillRoundedRect(x - 88, 26, 176, 58, 29);
+      g.fillStyle(0xffffff, 0.55);
+      g.fillRoundedRect(x - 70, 32, 88, 12, 6);
       this.hud.add(g);
       if (withStar) {
-        const star = this.add.star(x - 42, 54, 5, 7, 14, 0xf0c14a);
+        const star = this.add.star(x - 46, 55, 5, 8, 16, 0xf0c14a);
         this.hud.add(star);
       }
     };
-    makePill(128, false);
-    makePill(292, true);
+    makePill(124, false);
+    makePill(294, true);
     this.scoreText = this.add
-      .text(128, 54, "0", {
+      .text(124, 56, "0", {
         fontFamily: "Nunito, Trebuchet MS, sans-serif",
-        fontSize: "28px",
+        fontSize: "32px",
         fontStyle: "bold",
         color: "#F4A0AE",
       })
       .setOrigin(0.5);
     this.bestText = this.add
-      .text(310, 54, "0", {
+      .text(314, 56, "0", {
         fontFamily: "Nunito, Trebuchet MS, sans-serif",
-        fontSize: "28px",
+        fontSize: "32px",
         fontStyle: "bold",
         color: "#F4A0AE",
       })
@@ -447,6 +487,8 @@ export class PlayScene extends Phaser.Scene {
     this.toy?.destroy();
     this.tray?.destroy();
     this.tray = undefined;
+    this.glow?.destroy();
+    this.glow = undefined;
     for (const piece of this.pieces) piece.sprite.destroy();
     this.pieces = [];
   }

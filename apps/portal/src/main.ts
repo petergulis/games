@@ -1,6 +1,6 @@
 import "./style.css";
 import Phaser from "phaser";
-import { getShapes, renderFullToy, startPopIt } from "@games/pop-it";
+import { getShapes, renderBackground, renderFullToy, startPopIt } from "@games/pop-it";
 import {
   gameAudio,
   loadState,
@@ -31,8 +31,10 @@ function unicornCanvas(): HTMLCanvasElement {
 
 function renderPortal(): void {
   if (game) return;
+  const garden = renderBackground(430, 844);
   app.innerHTML = `
     <div class="shell">
+      <canvas class="garden" width="430" height="844"></canvas>
       <div class="phone">
         <div class="lang" role="group" aria-label="Language">
           <button type="button" data-lang="sk" aria-pressed="${lang === "sk"}">${t(lang, "langSk")}</button>
@@ -52,6 +54,8 @@ function renderPortal(): void {
     </div>
   `;
 
+  const gardenCanvas = app.querySelector<HTMLCanvasElement>(".garden");
+  gardenCanvas?.getContext("2d")?.drawImage(garden, 0, 0);
   const hero = app.querySelector<HTMLCanvasElement>("#hero");
   const art = unicornCanvas();
   hero?.getContext("2d")?.drawImage(art, 0, 0);

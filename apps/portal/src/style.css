@@ -29,10 +29,16 @@ body {
   min-height: 100dvh;
   display: flex;
   justify-content: center;
-  background:
-    radial-gradient(circle at 20% 12%, #ffffffcc 0 46px, transparent 47px),
-    radial-gradient(circle at 82% 16%, #ffffffbb 0 38px, transparent 39px),
-    linear-gradient(#fff6e8 0%, #fff3dc 52%, #d7efe4 100%);
+  position: relative;
+  background: #fff6e8;
+}
+
+.garden {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .phone {
@@ -43,6 +49,7 @@ body {
   flex-direction: column;
   align-items: center;
   position: relative;
+  z-index: 1;
 }
 
 .lang {
@@ -51,7 +58,7 @@ body {
   border-radius: 999px;
   padding: 6px;
   gap: 4px;
-  box-shadow: 0 8px 18px rgba(160, 120, 110, 0.12);
+  box-shadow: 0 10px 0 rgba(214, 190, 176, 0.28), 0 14px 22px rgba(160, 120, 110, 0.14);
 }
 
 .lang button {
@@ -72,11 +79,12 @@ body {
 }
 
 .logo {
-  margin: 28px 0 8px;
-  font-size: 64px;
+  margin: 26px 0 6px;
+  font-size: 72px;
   font-weight: 900;
   letter-spacing: -1px;
   line-height: 1;
+  filter: drop-shadow(0 5px 0 rgba(255, 255, 255, 0.85)) drop-shadow(0 12px 14px rgba(160, 120, 110, 0.18));
 }
 
 .logo span:nth-child(1),
@@ -97,33 +105,33 @@ body {
 }
 
 .card {
-  margin-top: 12px;
+  margin-top: 8px;
   width: 100%;
-  background: rgba(255, 255, 255, 0.78);
-  border-radius: 42% 42% 38% 38% / 28% 28% 34% 34%;
-  min-height: 340px;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 48% 48% 44% 44% / 36% 36% 40% 40%;
+  min-height: 390px;
   display: grid;
   place-items: center;
   position: relative;
-  box-shadow: 0 16px 30px rgba(150, 130, 110, 0.12);
+  box-shadow: 0 16px 0 rgba(186, 204, 194, 0.28), 0 22px 30px rgba(150, 140, 130, 0.16);
 }
 
 .card canvas {
-  width: 250px;
-  height: 234px;
+  width: 286px;
+  height: 266px;
 }
 
 .play {
   position: absolute;
-  right: 28px;
-  bottom: 28px;
-  width: 92px;
-  height: 92px;
+  right: 26px;
+  bottom: 26px;
+  width: 98px;
+  height: 98px;
   border: 0;
   border-radius: 50%;
-  background: var(--coral);
+  background: radial-gradient(circle at 34% 28%, #ffd2cb, var(--coral) 56%, #e48980);
   color: white;
-  box-shadow: 0 10px 18px rgba(200, 110, 100, 0.28);
+  box-shadow: 0 8px 0 #e08980, 0 16px 20px rgba(200, 110, 100, 0.3);
   display: grid;
   place-items: center;
 }
@@ -136,13 +144,14 @@ body {
 
 .gear {
   margin-top: auto;
-  width: 52px;
-  height: 52px;
+  width: 54px;
+  height: 54px;
   border: 0;
   border-radius: 50%;
-  background: #cfe6d8;
+  background: radial-gradient(circle at 35% 30%, #e7f6ee, #cfe6d8 70%);
   color: #7aa48e;
   font-size: 26px;
+  box-shadow: 0 6px 0 #b7d4c4, 0 10px 14px rgba(120, 150, 130, 0.18);
 }
 
 .game-wrap {

@@ -21,6 +21,8 @@ export type ShapeDef = {
   fill: string;
   accent: string;
   draw: (ctx: CanvasRenderingContext2D) => void;
+  paint?: (ctx: CanvasRenderingContext2D) => void;
+  decorate?: (ctx: CanvasRenderingContext2D) => void;
   pieces: PieceDef[];
   bubbles: Bubble[];
 };
@@ -212,6 +214,21 @@ function splitGrid(
   return pieces;
 }
 
+/** Jednorožec: hlava, chrbát, zadok, brucho, nohy — každý dielik ostane čitateľný. */
+function splitUnicorn(box: { minX: number; minY: number; maxX: number; maxY: number }): PieceDef[] {
+  const pad = 12;
+  const headX = box.minX + (box.maxX - box.minX) * 0.38;
+  const rearX = box.minX + (box.maxX - box.minX) * 0.7;
+  const midY = box.minY + (box.maxY - box.minY) * 0.58;
+  return [
+    { id: "p0", polygon: rect(box.minX - pad, box.minY - pad, headX, box.maxY + pad), tint: "" },
+    { id: "p1", polygon: rect(headX, box.minY - pad, rearX, midY), tint: "" },
+    { id: "p2", polygon: rect(rearX, box.minY - pad, box.maxX + pad, midY), tint: "" },
+    { id: "p3", polygon: rect(headX, midY, rearX, box.maxY + pad), tint: "" },
+    { id: "p4", polygon: rect(rearX, midY, box.maxX + pad, box.maxY + pad), tint: "" },
+  ];
+}
+
 /** 2 hore + 3 dole: veľké dieliky aj pri piatich kusoch. */
 function splitFive(box: { minX: number; minY: number; maxX: number; maxY: number }): PieceDef[] {
   const pad = 10;
@@ -233,22 +250,28 @@ type Build = {
   fill: string;
   accent: string;
   draw: (ctx: CanvasRenderingContext2D) => void;
+  paint?: (ctx: CanvasRenderingContext2D) => void;
+  decorate?: (ctx: CanvasRenderingContext2D) => void;
+  skipBubble?: (x: number, y: number) => boolean;
   pieceCount: number;
-  split: "v" | "h" | "grid" | "five";
+  split: "v" | "h" | "grid" | "five" | "unicorn";
   spacing?: number;
+  radius?: number;
 };
 
 function buildShape(spec: Build): ShapeDef {
   const mask = silhouetteCanvas(spec.draw);
   const box = silhouetteBounds(mask);
   const pieces = (
-    spec.split === "five"
-      ? splitFive(box)
-      : spec.split === "v"
-        ? splitVertical(box, spec.pieceCount)
-        : spec.split === "h"
-          ? splitHorizontal(box, spec.pieceCount)
-          : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount)
+    spec.split === "unicorn"
+      ? splitUnicorn(box)
+      : spec.split === "five"
+        ? splitFive(box)
+        : spec.split === "v"
+          ? splitVertical(box, spec.pieceCount)
+          : spec.split === "h"
+            ? splitHorizontal(box, spec.pieceCount)
+            : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount)
   ).map((piece, index) => ({
     ...piece,
     tint: PIECE_TINTS[index % PIECE_TINTS.length]!,
@@ -259,8 +282,12 @@ function buildShape(spec: Build): ShapeDef {
     fill: spec.fill,
     accent: spec.accent,
     draw: spec.draw,
+    paint: spec.paint,
+    decorate: spec.decorate,
     pieces,
-    bubbles: bubblesFromMask(mask, spec.spacing ?? 30, 12),
+    bubbles: bubblesFromMask(mask, spec.spacing ?? 32, spec.radius ?? 13).filter(
+      (bubble) => !spec.skipBubble?.(bubble.x, bubble.y),
+    ),
   };
 }
 
@@ -289,6 +316,24 @@ export function getShapes(): ShapeDef[] {
       fill: "#F4A29A",
       accent: "#E89A90",
       draw: (ctx) => heartPath(ctx, 150, 148, 7.4),
+      decorate: (ctx) => {
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(128, 132, 7, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.arc(172, 132, 7, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(150, 156, 12, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+        ctx.fillStyle = "#F4A0AE";
+        ctx.beginPath();
+        ctx.ellipse(112, 150, 7, 4.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(188, 150, 7, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) => y > 118 && y < 176 && x > 108 && x < 192,
       pieceCount: 2,
       split: "v",
     }),
@@ -298,9 +343,22 @@ export function getShapes(): ShapeDef[] {
       fill: "#F6D98A",
       accent: "#E0BE62",
       draw: (ctx) => starPath(ctx, 150, 142, 112, 50),
+      decorate: (ctx) => {
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(134, 136, 6, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.arc(166, 136, 6, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(150, 152, 10, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      },
+      skipBubble: (x, y) => y > 124 && y < 170 && x > 122 && x < 178,
       pieceCount: 2,
       split: "v",
-      spacing: 26,
+      spacing: 28,
     }),
     buildShape({
       id: "zmrzlina",
@@ -315,6 +373,17 @@ export function getShapes(): ShapeDef[] {
         ctx.lineTo(132, 248);
         ctx.closePath();
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#F4A0AE";
+        ctx.beginPath();
+        ctx.arc(150, 36, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.55)";
+        ctx.beginPath();
+        ctx.arc(146, 32, 4, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) => y < 52,
       pieceCount: 3,
       split: "h",
     }),
@@ -332,6 +401,27 @@ export function getShapes(): ShapeDef[] {
           { x: 276, y: 184 },
         ]);
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(78, 128, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#5A463C";
+        ctx.beginPath();
+        ctx.arc(80, 128, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(70, 148, 11, 0.15, Math.PI - 0.2);
+        ctx.stroke();
+        ctx.strokeStyle = "#6AADD4";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(148, 140, 16, -0.8, 0.8);
+        ctx.stroke();
+      },
+      skipBubble: (x, y) => x < 100 && y > 112 && y < 160,
       pieceCount: 3,
       split: "v",
     }),
@@ -348,6 +438,23 @@ export function getShapes(): ShapeDef[] {
         ctx.moveTo(214, 204);
         ctx.arc(214, 204, 22, 0, Math.PI * 2);
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#FFF6E8";
+        ctx.beginPath();
+        ctx.roundRect(92, 74, 42, 36, 10);
+        ctx.roundRect(142, 74, 42, 36, 10);
+        ctx.fill();
+        ctx.fillStyle = "#F6D98A";
+        ctx.beginPath();
+        ctx.arc(48, 140, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#5A463C";
+        ctx.beginPath();
+        ctx.arc(86, 204, 8, 0, Math.PI * 2);
+        ctx.arc(214, 204, 8, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) => y < 118 && x > 84 && x < 196,
       pieceCount: 3,
       split: "v",
       spacing: 30,
@@ -365,6 +472,25 @@ export function getShapes(): ShapeDef[] {
         ]);
         roundRectPath(ctx, 52, 112, 196, 140, 16);
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#F6C7B0";
+        ctx.beginPath();
+        ctx.roundRect(124, 176, 52, 76, 12);
+        ctx.fill();
+        ctx.fillStyle = "#8FCBF0";
+        ctx.beginPath();
+        ctx.roundRect(72, 140, 36, 32, 8);
+        ctx.roundRect(192, 140, 36, 32, 8);
+        ctx.fill();
+        ctx.fillStyle = "#F4A0AE";
+        ctx.beginPath();
+        ctx.arc(166, 214, 4, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) =>
+        (x > 118 && x < 182 && y > 170) ||
+        (x > 68 && x < 112 && y > 134 && y < 178) ||
+        (x > 188 && x < 232 && y > 134 && y < 178),
       pieceCount: 4,
       split: "grid",
     }),
@@ -380,6 +506,23 @@ export function getShapes(): ShapeDef[] {
         ellipsePath(ctx, 192, 188, 54, 42);
         ellipsePath(ctx, 150, 148, 16, 48);
       },
+      decorate: (ctx) => {
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(150, 108);
+        ctx.quadraticCurveTo(138, 86, 128, 78);
+        ctx.moveTo(150, 108);
+        ctx.quadraticCurveTo(162, 86, 172, 78);
+        ctx.stroke();
+        ctx.fillStyle = "#5A463C";
+        ctx.beginPath();
+        ctx.arc(144, 140, 2.4, 0, Math.PI * 2);
+        ctx.arc(156, 140, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x) => x > 136 && x < 164,
       pieceCount: 4,
       split: "grid",
       spacing: 32,
@@ -395,6 +538,20 @@ export function getShapes(): ShapeDef[] {
         ctx.quadraticCurveTo(168, 36, 186, 48);
         ctx.quadraticCurveTo(164, 58, 150, 78);
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#6FA35A";
+        ctx.beginPath();
+        ctx.ellipse(176, 52, 16, 8, 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#8A5A3A";
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(150, 82);
+        ctx.quadraticCurveTo(154, 62, 158, 50);
+        ctx.stroke();
+      },
+      skipBubble: (x, y) => y < 92,
       pieceCount: 4,
       split: "grid",
     }),
@@ -404,20 +561,114 @@ export function getShapes(): ShapeDef[] {
       fill: "#BFE3D4",
       accent: "#F0BFA8",
       draw: (ctx) => {
-        ellipsePath(ctx, 168, 158, 92, 62);
-        ellipsePath(ctx, 78, 128, 46, 40);
-        polygonPath(ctx, [
-          { x: 92, y: 96 },
-          { x: 118, y: 28 },
-          { x: 128, y: 98 },
-        ]);
-        ellipsePath(ctx, 108, 96, 16, 22);
-        roundRectPath(ctx, 118, 196, 22, 52, 10);
-        roundRectPath(ctx, 196, 196, 22, 52, 10);
+        ctx.moveTo(108, 132);
+        ctx.bezierCurveTo(128, 104, 168, 96, 214, 112);
+        ctx.bezierCurveTo(252, 126, 268, 156, 252, 184);
+        ctx.bezierCurveTo(240, 202, 214, 214, 184, 216);
+        ctx.lineTo(214, 216);
+        ctx.quadraticCurveTo(226, 252, 206, 258);
+        ctx.quadraticCurveTo(188, 252, 192, 218);
+        ctx.lineTo(168, 218);
+        ctx.quadraticCurveTo(176, 254, 156, 258);
+        ctx.quadraticCurveTo(138, 252, 144, 218);
+        ctx.lineTo(128, 214);
+        ctx.quadraticCurveTo(134, 252, 114, 256);
+        ctx.quadraticCurveTo(96, 250, 104, 210);
+        ctx.bezierCurveTo(90, 196, 82, 174, 80, 156);
+        ctx.bezierCurveTo(58, 168, 28, 158, 24, 138);
+        ctx.bezierCurveTo(20, 118, 40, 104, 64, 106);
+        ctx.lineTo(78, 98);
+        ctx.lineTo(102, 18);
+        ctx.lineTo(114, 96);
+        ctx.quadraticCurveTo(132, 74, 140, 100);
+        ctx.quadraticCurveTo(128, 116, 118, 128);
+        ctx.closePath();
+        ctx.moveTo(246, 142);
+        ctx.quadraticCurveTo(292, 124, 282, 164);
+        ctx.quadraticCurveTo(266, 152, 244, 158);
       },
+      paint: (ctx) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(108, 132);
+        ctx.bezierCurveTo(128, 104, 168, 96, 214, 112);
+        ctx.bezierCurveTo(252, 126, 268, 156, 252, 184);
+        ctx.bezierCurveTo(240, 202, 214, 214, 184, 216);
+        ctx.lineTo(128, 214);
+        ctx.bezierCurveTo(108, 196, 96, 170, 108, 132);
+        ctx.closePath();
+        ctx.clip();
+        ctx.fillStyle = "#F6C7B0";
+        ctx.beginPath();
+        ctx.ellipse(176, 176, 62, 36, 0.08, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      },
+      decorate: (ctx) => {
+        const mane = [
+          [112, 108, 15, "#F6C7B0"],
+          [128, 96, 16, "#F4A29A"],
+          [146, 92, 16, "#C9B6EA"],
+          [164, 94, 15, "#F6C7B0"],
+          [182, 100, 15, "#C9B6EA"],
+          [198, 110, 13, "#F4A29A"],
+        ] as const;
+        for (const [x, y, r, color] of mane) {
+          ctx.fillStyle = "rgba(120, 80, 70, 0.12)";
+          ctx.beginPath();
+          ctx.arc(x + 1, y + 3, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.35)";
+          ctx.beginPath();
+          ctx.ellipse(x - r * 0.28, y - r * 0.32, r * 0.34, r * 0.18, -0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = "#F7D2C0";
+        ctx.beginPath();
+        ctx.moveTo(100, 26);
+        ctx.lineTo(108, 92);
+        ctx.lineTo(86, 94);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#E7B59A";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(98, 40);
+        ctx.lineTo(104, 86);
+        ctx.stroke();
+        ctx.fillStyle = "#F6C7B0";
+        ctx.beginPath();
+        ctx.ellipse(128, 92, 8, 14, 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(58, 128, 9, Math.PI * 1.08, Math.PI * 1.88);
+        ctx.stroke();
+        ctx.fillStyle = "#F4A0AE";
+        ctx.beginPath();
+        ctx.ellipse(46, 146, 8, 5.5, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#5A463C";
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(40, 154, 9, 0.15, Math.PI - 0.25);
+        ctx.stroke();
+        ctx.fillStyle = "#5A463C";
+        ctx.beginPath();
+        ctx.arc(32, 138, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) => x < 112 && y > 112 && y < 178,
       pieceCount: 5,
-      split: "five",
-      spacing: 26,
+      split: "unicorn",
+      spacing: 28,
+      radius: 12,
     }),
     buildShape({
       id: "kvet",
@@ -432,6 +683,17 @@ export function getShapes(): ShapeDef[] {
         ellipsePath(ctx, 150, 128, 36, 36);
         roundRectPath(ctx, 140, 168, 20, 86, 10);
       },
+      decorate: (ctx) => {
+        ctx.fillStyle = "#F6D98A";
+        ctx.beginPath();
+        ctx.arc(150, 128, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#FFF6E8";
+        ctx.beginPath();
+        ctx.arc(150, 128, 7, 0, Math.PI * 2);
+        ctx.fill();
+      },
+      skipBubble: (x, y) => Math.hypot(x - 150, y - 128) < 28 || y > 176,
       pieceCount: 5,
       split: "five",
       spacing: 28,
