@@ -1,4 +1,5 @@
 import { bubblePalette } from "@games/shared";
+import { SOCKET_RADIUS, SOCKETS } from "./sockets";
 
 export type Point = { x: number; y: number };
 
@@ -14,6 +15,7 @@ export type PieceDef = {
   id: string;
   polygon: Point[];
   tint: string;
+  mask?: HTMLCanvasElement;
 };
 
 export type ShapeDef = {
@@ -21,11 +23,12 @@ export type ShapeDef = {
   name: { sk: string; en: string };
   fill: string;
   accent: string;
-  draw: (ctx: CanvasRenderingContext2D) => void;
+  draw?: (ctx: CanvasRenderingContext2D) => void;
   paint?: (ctx: CanvasRenderingContext2D) => void;
   decorate?: (ctx: CanvasRenderingContext2D) => void;
   pieces: PieceDef[];
   bubbles: Bubble[];
+  socketed: boolean;
 };
 
 const W = 300;
@@ -386,59 +389,230 @@ function ownerAt(owners: Int16Array, x: number, y: number): number {
   return owners[iy * W + ix] ?? -1;
 }
 
-/** Jednorožec: hlava, predok tela, chvost, zadok a nohy. Rez ide po obryse. */
+function keepLargestOwners(silhouette: Uint8Array, owners: Int16Array, count: number): void {
+  for (let id = 0; id < count; id++) {
+    const seen = new Uint8Array(W * H);
+    let best: number[] = [];
+    for (let i = 0; i < owners.length; i++) {
+      if (!silhouette[i] || owners[i] !== id || seen[i]) continue;
+      const stack = [i];
+      const cells: number[] = [];
+      seen[i] = 1;
+      while (stack.length) {
+        const cur = stack.pop()!;
+        cells.push(cur);
+        const x = cur % W;
+        const y = (cur - x) / W;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = ny * W + nx;
+          if (!silhouette[ni] || owners[ni] !== id || seen[ni]) continue;
+          seen[ni] = 1;
+          stack.push(ni);
+        }
+      }
+      if (cells.length > best.length) best = cells;
+    }
+    const keep = new Set(best);
+    for (let i = 0; i < owners.length; i++) {
+      if (owners[i] === id && !keep.has(i)) owners[i] = -1;
+    }
+  }
+}
+
+function fillUnknown(silhouette: Uint8Array, owners: Int16Array): void {
+  const queue: number[] = [];
+  for (let i = 0; i < owners.length; i++) {
+    if (silhouette[i] && owners[i]! >= 0) queue.push(i);
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head]!;
+    const x = cur % W;
+    const y = (cur - x) / W;
+    const owner = owners[cur]!;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const ni = ny * W + nx;
+      if (!silhouette[ni] || owners[ni]! >= 0) continue;
+      owners[ni] = owner;
+      queue.push(ni);
+    }
+  }
+  for (let i = 0; i < owners.length; i++) {
+    if (!silhouette[i] || owners[i]! >= 0) continue;
+    const x = i % W;
+    const y = (i - x) / W;
+    let best = 0;
+    let bestDist = Infinity;
+    for (let j = 0; j < owners.length; j++) {
+      if (owners[j]! < 0) continue;
+      const ox = j % W;
+      const oy = (j - ox) / W;
+      const dist = (ox - x) ** 2 + (oy - y) ** 2;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = owners[j]!;
+      }
+    }
+    owners[i] = best;
+  }
+}
+
+function masksFromOwners(owners: Int16Array, count: number): HTMLCanvasElement[] {
+  return Array.from({ length: count }, (_, id) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D nie je dostupný");
+    const image = ctx.createImageData(W, H);
+    for (let i = 0; i < owners.length; i++) {
+      if (owners[i] !== id) continue;
+      const p = i * 4;
+      image.data[p] = 255;
+      image.data[p + 1] = 255;
+      image.data[p + 2] = 255;
+      image.data[p + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas;
+  });
+}
+
+function piecesWithMasks(silhouette: Uint8Array, owners: Int16Array, count: number): PieceDef[] {
+  const masks = masksFromOwners(owners, count);
+  return piecesFromRegions(silhouette, owners, count).map((piece, index) => ({
+    ...piece,
+    mask: masks[index],
+  }));
+}
+
+function smoothOwners(silhouette: Uint8Array, owners: Int16Array, count: number, radius: number): void {
+  const next = new Int16Array(owners);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!silhouette[i] || owners[i]! < 0) continue;
+      const votes = new Int16Array(count);
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const owner = owners[ny * W + nx]!;
+          if (owner >= 0) votes[owner] = (votes[owner] ?? 0) + 1;
+        }
+      }
+      let best = owners[i]!;
+      let bestVotes = votes[best] ?? 0;
+      for (let id = 0; id < count; id++) {
+        if ((votes[id] ?? 0) > bestVotes) {
+          best = id;
+          bestVotes = votes[id] ?? 0;
+        }
+      }
+      next[i] = best;
+    }
+  }
+  owners.set(next);
+}
+
+/** Jednorožec: hlava s rohom, hriva, hruď, brucho s nohou a zadok. */
 function splitUnicorn(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array } {
   const silhouette = maskBits(mask);
   const owners = new Int16Array(W * H);
   owners.fill(-1);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      if (!silhouette[y * W + x]) continue;
-      const headLimit = 126 + Math.sin((y - 36) / 22) * 14;
-      const legTop = 196 + Math.sin(x / 16) * 9;
-      const tailEdge = 228 + Math.sin(y / 13) * 10;
-      const bodySplit = 176 + Math.sin(y / 15) * 12;
-      let id = 1;
-      if (x < headLimit && y < 204) id = 0;
-      else if (y >= legTop) id = 4;
-      else if (x >= tailEdge) id = 2;
-      else if (x >= bodySplit) id = 3;
-      owners[y * W + x] = id;
+      const i = y * W + x;
+      if (!silhouette[i]) continue;
+      const p = i * 4;
+      const r = mask.data[p]!;
+      const g = mask.data[p + 1]!;
+      const b = mask.data[p + 2]!;
+      const purple = b > g + 8 && b > r - 8 && b > 120;
+      const peach = r > g + 14 && r > b + 6 && r > 140;
+      const mint = g > r - 2 && g + 6 > b && g > 130;
+      const horn = peach && y < 92 && x < 118;
+      const ear = peach && x >= 96 && x < 128 && y >= 36 && y < 86;
+      const face = mint && x < 112 && y >= 68 && y < 156;
+      if (purple && y < 152 && x > 100) owners[i] = 1;
+      else if (horn || ear || face) owners[i] = 0;
+      else if (mint && x >= 168) owners[i] = 3;
+      else if (peach && x >= 176 && y >= 96 && y < 210) owners[i] = 3;
+      else if (y >= 198 && x < 176) owners[i] = 4;
+      else owners[i] = 2;
     }
   }
-  return { pieces: piecesFromRegions(silhouette, owners, 5), owners };
+  fillUnknown(silhouette, owners);
+  smoothOwners(silhouette, owners, 5, 2);
+  keepLargestOwners(silhouette, owners, 5);
+  fillUnknown(silhouette, owners);
+  smoothOwners(silhouette, owners, 5, 1);
+  keepLargestOwners(silhouette, owners, 5);
+  fillUnknown(silhouette, owners);
+  return { pieces: piecesWithMasks(silhouette, owners, 5), owners };
 }
 
-/** Kvet: štyri lupienkové dieliky a stonka. Rezy sledujú lupienky, nie biely kríž. */
+/** Kvet: päť lupienkov. Stonka patrí k spodným lupienkom. */
 function splitFive(mask: ImageData): { pieces: PieceDef[]; owners: Int16Array } {
   const silhouette = maskBits(mask);
+  const centers = [
+    [150, 56],
+    [91, 99],
+    [210, 100],
+    [114, 166],
+    [187, 166],
+  ] as const;
   const owners = new Int16Array(W * H);
   owners.fill(-1);
-  const centers = Array.from({ length: 6 }, (_, i) => {
-    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
-    return { x: 150 + Math.cos(a) * 52, y: 128 + Math.sin(a) * 52, petal: i };
-  });
-  const petalPiece = [0, 1, 2, 4, 3, 0];
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      if (!silhouette[y * W + x]) continue;
-      if (y > 176 && Math.abs(x - 150) < 18) {
-        owners[y * W + x] = 4;
+      const i = y * W + x;
+      if (!silhouette[i]) continue;
+      const r = mask.data[i * 4]!;
+      const g = mask.data[i * 4 + 1]!;
+      const b = mask.data[i * 4 + 2]!;
+      if (g > r + 10 && g > b + 10 && y > 175) {
+        owners[i] = x < 150 ? 3 : 4;
         continue;
       }
       let best = 0;
       let bestDist = Infinity;
-      for (const center of centers) {
-        const dist = Math.hypot(x - center.x, y - center.y);
+      centers.forEach(([cx, cy], index) => {
+        const dist = (x - cx) ** 2 + (y - cy) ** 2;
         if (dist < bestDist) {
           bestDist = dist;
-          best = center.petal;
+          best = index;
         }
-      }
-      owners[y * W + x] = petalPiece[best]!;
+      });
+      owners[i] = best;
     }
   }
-  return { pieces: piecesFromRegions(silhouette, owners, 5), owners };
+  return { pieces: piecesWithMasks(silhouette, owners, 5), owners };
+}
+
+function splitIceCream(box: { minX: number; minY: number; maxX: number; maxY: number }): PieceDef[] {
+  const cuts = [box.minY - 10, 111, 184, box.maxY + 10];
+  return [0, 1, 2].map((index) => ({
+    id: `p${index}`,
+    polygon: rect(box.minX - 10, cuts[index]!, box.maxX + 10, cuts[index + 1]!),
+    tint: "",
+  }));
 }
 
 type Build = {
@@ -493,6 +667,7 @@ function buildShape(spec: Build): ShapeDef {
     decorate: spec.decorate,
     pieces,
     bubbles,
+    socketed: false,
   };
 }
 
@@ -510,401 +685,104 @@ export const SHAPE_IDS = [
 ] as const;
 
 let cache: ShapeDef[] | null = null;
+const toyCanvases = new Map<string, HTMLCanvasElement>();
+
+const SHAPE_META: Record<
+  (typeof SHAPE_IDS)[number],
+  { name: { sk: string; en: string }; fill: string; accent: string; pieceCount: number; split: "v" | "h" | "grid" | "five" | "unicorn" }
+> = {
+  srdce: { name: { sk: "Srdce", en: "Heart" }, fill: "#F4A29A", accent: "#E89A90", pieceCount: 2, split: "v" },
+  hviezda: { name: { sk: "Hviezda", en: "Star" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 2, split: "v" },
+  zmrzlina: { name: { sk: "Zmrzlina", en: "Ice cream" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 3, split: "h" },
+  rybka: { name: { sk: "Rybka", en: "Fish" }, fill: "#8FCBF0", accent: "#6AADD4", pieceCount: 3, split: "v" },
+  auticko: { name: { sk: "Autíčko", en: "Car" }, fill: "#F3A39A", accent: "#E08980", pieceCount: 3, split: "v" },
+  domcek: { name: { sk: "Domček", en: "House" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 4, split: "grid" },
+  motyl: { name: { sk: "Motýľ", en: "Butterfly" }, fill: "#C9B6EA", accent: "#B09AD4", pieceCount: 4, split: "grid" },
+  jablko: { name: { sk: "Jablko", en: "Apple" }, fill: "#F4A29A", accent: "#E88980", pieceCount: 4, split: "grid" },
+  jednorozec: { name: { sk: "Jednorožec", en: "Unicorn" }, fill: "#BFE3D4", accent: "#F0BFA8", pieceCount: 5, split: "unicorn" },
+  kvet: { name: { sk: "Kvet", en: "Flower" }, fill: "#F4A0AE", accent: "#F6D98A", pieceCount: 5, split: "five" },
+};
+
+function fitToy(image: HTMLImageElement): { canvas: HTMLCanvasElement; mask: ImageData } {
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D nie je dostupný");
+  const pad = 8;
+  const scale = Math.min((W - pad * 2) / image.width, (H - pad * 2) / image.height);
+  const dw = image.width * scale;
+  const dh = image.height * scale;
+  ctx.drawImage(image, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  return { canvas, mask: ctx.getImageData(0, 0, W, H) };
+}
+
+function socketsFor(id: string): Bubble[] {
+  const points = SOCKETS[id] ?? [];
+  const radius = SOCKET_RADIUS[id] ?? 10;
+  return points.map(([x, y], index) => ({
+    x,
+    y,
+    r: radius,
+    color: bubblePalette[index % bubblePalette.length]!,
+  }));
+}
+
+export function toyCanvas(id: string): HTMLCanvasElement {
+  const canvas = toyCanvases.get(id);
+  if (!canvas) throw new Error(`Chýba hračka ${id}`);
+  return canvas;
+}
+
+export function prepareShapes(images: Record<string, HTMLImageElement>): void {
+  cache = SHAPE_IDS.map((id) => {
+    const meta = SHAPE_META[id];
+    const image = images[id];
+    if (!image) throw new Error(`Chýba obrázok tvaru ${id}`);
+    const fitted = fitToy(image);
+    toyCanvases.set(id, fitted.canvas);
+    const box = silhouetteBounds(fitted.mask);
+    const shaped =
+      meta.split === "unicorn" ? splitUnicorn(fitted.mask) : meta.split === "five" ? splitFive(fitted.mask) : null;
+    const pieces = (
+      shaped
+        ? shaped.pieces
+        : id === "zmrzlina"
+          ? splitIceCream(box)
+          : meta.split === "v"
+            ? splitVertical(box, meta.pieceCount)
+            : meta.split === "h"
+              ? splitHorizontal(box, meta.pieceCount)
+              : splitGrid(box, 2, Math.ceil(meta.pieceCount / 2), meta.pieceCount)
+    ).map((piece, index) => ({
+      ...piece,
+      tint: PIECE_TINTS[index % PIECE_TINTS.length]!,
+    }));
+    const raw = socketsFor(id);
+    const bubbles = raw.map((bubble) => {
+      if (shaped) {
+        const owner = ownerAt(shaped.owners, bubble.x, bubble.y);
+        return { ...bubble, pieceId: `p${owner >= 0 ? owner : 0}` };
+      }
+      const owner = pieces.find((piece) => pointInPoly(bubble, piece.polygon));
+      return { ...bubble, pieceId: owner?.id ?? pieces[0]!.id };
+    });
+    return {
+      id,
+      name: meta.name,
+      fill: meta.fill,
+      accent: meta.accent,
+      pieces,
+      bubbles,
+      socketed: true,
+    };
+  });
+}
 
 /** 10 vlastných tvarov. Ďalší tvar sa pridá ďalším záznamom. */
 export function getShapes(): ShapeDef[] {
   if (cache) return cache;
-  cache = [
-    buildShape({
-      id: "srdce",
-      name: { sk: "Srdce", en: "Heart" },
-      fill: "#F4A29A",
-      accent: "#E89A90",
-      draw: (ctx) => heartPath(ctx, 150, 148, 7.4),
-      decorate: (ctx) => {
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(128, 132, 7, Math.PI * 1.1, Math.PI * 1.9);
-        ctx.arc(172, 132, 7, Math.PI * 1.1, Math.PI * 1.9);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(150, 156, 12, 0.2, Math.PI - 0.2);
-        ctx.stroke();
-        ctx.fillStyle = "#F4A0AE";
-        ctx.beginPath();
-        ctx.ellipse(112, 150, 7, 4.5, 0, 0, Math.PI * 2);
-        ctx.ellipse(188, 150, 7, 4.5, 0, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) => y > 118 && y < 176 && x > 108 && x < 192,
-      pieceCount: 2,
-      split: "v",
-    }),
-    buildShape({
-      id: "hviezda",
-      name: { sk: "Hviezda", en: "Star" },
-      fill: "#F6D98A",
-      accent: "#E0BE62",
-      draw: (ctx) => starPath(ctx, 150, 142, 112, 50),
-      decorate: (ctx) => {
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(134, 136, 6, Math.PI * 1.1, Math.PI * 1.9);
-        ctx.arc(166, 136, 6, Math.PI * 1.1, Math.PI * 1.9);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(150, 152, 10, 0.2, Math.PI - 0.2);
-        ctx.stroke();
-      },
-      skipBubble: (x, y) => y > 124 && y < 170 && x > 122 && x < 178,
-      pieceCount: 2,
-      split: "v",
-      spacing: 28,
-    }),
-    buildShape({
-      id: "zmrzlina",
-      name: { sk: "Zmrzlina", en: "Ice cream" },
-      fill: "#F6C7B0",
-      accent: "#E0B094",
-      draw: (ctx) => {
-        ellipsePath(ctx, 150, 86, 68, 58);
-        ctx.moveTo(92, 118);
-        ctx.lineTo(208, 118);
-        ctx.lineTo(168, 248);
-        ctx.lineTo(132, 248);
-        ctx.closePath();
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#F4A0AE";
-        ctx.beginPath();
-        ctx.arc(150, 36, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.55)";
-        ctx.beginPath();
-        ctx.arc(146, 32, 4, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) => y < 52,
-      pieceCount: 3,
-      split: "h",
-    }),
-    buildShape({
-      id: "rybka",
-      name: { sk: "Rybka", en: "Fish" },
-      fill: "#8FCBF0",
-      accent: "#6AADD4",
-      draw: (ctx) => {
-        ellipsePath(ctx, 132, 140, 92, 62);
-        polygonPath(ctx, [
-          { x: 210, y: 140 },
-          { x: 276, y: 96 },
-          { x: 258, y: 140 },
-          { x: 276, y: 184 },
-        ]);
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(78, 128, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#5A463C";
-        ctx.beginPath();
-        ctx.arc(80, 128, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(70, 148, 11, 0.15, Math.PI - 0.2);
-        ctx.stroke();
-        ctx.strokeStyle = "#6AADD4";
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(148, 140, 16, -0.8, 0.8);
-        ctx.stroke();
-      },
-      skipBubble: (x, y) => x < 100 && y > 112 && y < 160,
-      pieceCount: 3,
-      split: "v",
-    }),
-    buildShape({
-      id: "auticko",
-      name: { sk: "Autíčko", en: "Car" },
-      fill: "#C9B6EA",
-      accent: "#B09AD4",
-      draw: (ctx) => {
-        roundRectPath(ctx, 36, 108, 228, 92, 28);
-        roundRectPath(ctx, 78, 62, 120, 62, 22);
-        ctx.moveTo(86, 204);
-        ctx.arc(86, 204, 22, 0, Math.PI * 2);
-        ctx.moveTo(214, 204);
-        ctx.arc(214, 204, 22, 0, Math.PI * 2);
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#FFF6E8";
-        ctx.beginPath();
-        ctx.roundRect(92, 74, 42, 36, 10);
-        ctx.roundRect(142, 74, 42, 36, 10);
-        ctx.fill();
-        ctx.fillStyle = "#F6D98A";
-        ctx.beginPath();
-        ctx.arc(48, 140, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#5A463C";
-        ctx.beginPath();
-        ctx.arc(86, 204, 8, 0, Math.PI * 2);
-        ctx.arc(214, 204, 8, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) => y < 118 && x > 84 && x < 196,
-      pieceCount: 3,
-      split: "v",
-      spacing: 30,
-    }),
-    buildShape({
-      id: "domcek",
-      name: { sk: "Domček", en: "House" },
-      fill: "#BFE3D4",
-      accent: "#97C9B4",
-      draw: (ctx) => {
-        polygonPath(ctx, [
-          { x: 150, y: 28 },
-          { x: 274, y: 118 },
-          { x: 26, y: 118 },
-        ]);
-        roundRectPath(ctx, 52, 112, 196, 140, 16);
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#F6C7B0";
-        ctx.beginPath();
-        ctx.roundRect(124, 176, 52, 76, 12);
-        ctx.fill();
-        ctx.fillStyle = "#8FCBF0";
-        ctx.beginPath();
-        ctx.roundRect(72, 140, 36, 32, 8);
-        ctx.roundRect(192, 140, 36, 32, 8);
-        ctx.fill();
-        ctx.fillStyle = "#F4A0AE";
-        ctx.beginPath();
-        ctx.arc(166, 214, 4, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) =>
-        (x > 118 && x < 182 && y > 170) ||
-        (x > 68 && x < 112 && y > 134 && y < 178) ||
-        (x > 188 && x < 232 && y > 134 && y < 178),
-      pieceCount: 4,
-      split: "grid",
-    }),
-    buildShape({
-      id: "motyl",
-      name: { sk: "Motýľ", en: "Butterfly" },
-      fill: "#F4A0AE",
-      accent: "#DE8494",
-      draw: (ctx) => {
-        ellipsePath(ctx, 92, 112, 72, 58);
-        ellipsePath(ctx, 208, 112, 72, 58);
-        ellipsePath(ctx, 108, 188, 54, 42);
-        ellipsePath(ctx, 192, 188, 54, 42);
-        ellipsePath(ctx, 150, 148, 16, 48);
-      },
-      decorate: (ctx) => {
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 2.6;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(150, 108);
-        ctx.quadraticCurveTo(138, 86, 128, 78);
-        ctx.moveTo(150, 108);
-        ctx.quadraticCurveTo(162, 86, 172, 78);
-        ctx.stroke();
-        ctx.fillStyle = "#5A463C";
-        ctx.beginPath();
-        ctx.arc(144, 140, 2.4, 0, Math.PI * 2);
-        ctx.arc(156, 140, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x) => x > 136 && x < 164,
-      pieceCount: 4,
-      split: "grid",
-      spacing: 32,
-    }),
-    buildShape({
-      id: "jablko",
-      name: { sk: "Jablko", en: "Apple" },
-      fill: "#F4A29A",
-      accent: "#86B56E",
-      draw: (ctx) => {
-        ellipsePath(ctx, 150, 158, 96, 90);
-        ctx.moveTo(150, 78);
-        ctx.quadraticCurveTo(168, 36, 186, 48);
-        ctx.quadraticCurveTo(164, 58, 150, 78);
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#6FA35A";
-        ctx.beginPath();
-        ctx.ellipse(176, 52, 16, 8, 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#8A5A3A";
-        ctx.lineWidth = 4;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(150, 82);
-        ctx.quadraticCurveTo(154, 62, 158, 50);
-        ctx.stroke();
-      },
-      skipBubble: (x, y) => y < 92,
-      pieceCount: 4,
-      split: "grid",
-    }),
-    buildShape({
-      id: "jednorozec",
-      name: { sk: "Jednorožec", en: "Unicorn" },
-      fill: "#BFE3D4",
-      accent: "#F0BFA8",
-      draw: (ctx) => {
-        ctx.moveTo(108, 132);
-        ctx.bezierCurveTo(128, 104, 168, 96, 214, 112);
-        ctx.bezierCurveTo(252, 126, 268, 156, 252, 184);
-        ctx.bezierCurveTo(240, 202, 214, 214, 184, 216);
-        ctx.lineTo(214, 216);
-        ctx.quadraticCurveTo(226, 252, 206, 258);
-        ctx.quadraticCurveTo(188, 252, 192, 218);
-        ctx.lineTo(168, 218);
-        ctx.quadraticCurveTo(176, 254, 156, 258);
-        ctx.quadraticCurveTo(138, 252, 144, 218);
-        ctx.lineTo(128, 214);
-        ctx.quadraticCurveTo(134, 252, 114, 256);
-        ctx.quadraticCurveTo(96, 250, 104, 210);
-        ctx.bezierCurveTo(90, 196, 82, 174, 80, 156);
-        ctx.bezierCurveTo(58, 168, 28, 158, 24, 138);
-        ctx.bezierCurveTo(20, 118, 40, 104, 64, 106);
-        ctx.lineTo(78, 98);
-        ctx.lineTo(102, 18);
-        ctx.lineTo(114, 96);
-        ctx.quadraticCurveTo(132, 74, 140, 100);
-        ctx.quadraticCurveTo(128, 116, 118, 128);
-        ctx.closePath();
-        ctx.moveTo(246, 142);
-        ctx.quadraticCurveTo(292, 124, 282, 164);
-        ctx.quadraticCurveTo(266, 152, 244, 158);
-      },
-      paint: (ctx) => {
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(108, 132);
-        ctx.bezierCurveTo(128, 104, 168, 96, 214, 112);
-        ctx.bezierCurveTo(252, 126, 268, 156, 252, 184);
-        ctx.bezierCurveTo(240, 202, 214, 214, 184, 216);
-        ctx.lineTo(128, 214);
-        ctx.bezierCurveTo(108, 196, 96, 170, 108, 132);
-        ctx.closePath();
-        ctx.clip();
-        ctx.fillStyle = "#F6C7B0";
-        ctx.beginPath();
-        ctx.ellipse(176, 176, 62, 36, 0.08, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      },
-      decorate: (ctx) => {
-        const mane = [
-          [112, 108, 15, "#F6C7B0"],
-          [128, 96, 16, "#F4A29A"],
-          [146, 92, 16, "#C9B6EA"],
-          [164, 94, 15, "#F6C7B0"],
-          [182, 100, 15, "#C9B6EA"],
-          [198, 110, 13, "#F4A29A"],
-        ] as const;
-        for (const [x, y, r, color] of mane) {
-          ctx.fillStyle = "rgba(120, 80, 70, 0.12)";
-          ctx.beginPath();
-          ctx.arc(x + 1, y + 3, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(x, y, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.35)";
-          ctx.beginPath();
-          ctx.ellipse(x - r * 0.28, y - r * 0.32, r * 0.34, r * 0.18, -0.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = "#F7D2C0";
-        ctx.beginPath();
-        ctx.moveTo(100, 26);
-        ctx.lineTo(108, 92);
-        ctx.lineTo(86, 94);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = "#E7B59A";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(98, 40);
-        ctx.lineTo(104, 86);
-        ctx.stroke();
-        ctx.fillStyle = "#F6C7B0";
-        ctx.beginPath();
-        ctx.ellipse(128, 92, 8, 14, 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(58, 128, 9, Math.PI * 1.08, Math.PI * 1.88);
-        ctx.stroke();
-        ctx.fillStyle = "#F4A0AE";
-        ctx.beginPath();
-        ctx.ellipse(46, 146, 8, 5.5, -0.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#5A463C";
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.arc(40, 154, 9, 0.15, Math.PI - 0.25);
-        ctx.stroke();
-        ctx.fillStyle = "#5A463C";
-        ctx.beginPath();
-        ctx.arc(32, 138, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) => x < 112 && y > 112 && y < 178,
-      pieceCount: 5,
-      split: "unicorn",
-      spacing: 28,
-      radius: 12,
-    }),
-    buildShape({
-      id: "kvet",
-      name: { sk: "Kvet", en: "Flower" },
-      fill: "#F7B7C8",
-      accent: "#E8D07A",
-      draw: (ctx) => {
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
-          ellipsePath(ctx, 150 + Math.cos(a) * 52, 128 + Math.sin(a) * 52, 42, 42);
-        }
-        ellipsePath(ctx, 150, 128, 36, 36);
-        roundRectPath(ctx, 140, 168, 20, 86, 10);
-      },
-      decorate: (ctx) => {
-        ctx.fillStyle = "#F6D98A";
-        ctx.beginPath();
-        ctx.arc(150, 128, 16, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#FFF6E8";
-        ctx.beginPath();
-        ctx.arc(150, 128, 7, 0, Math.PI * 2);
-        ctx.fill();
-      },
-      skipBubble: (x, y) => Math.hypot(x - 150, y - 128) < 28 || y > 176,
-      pieceCount: 5,
-      split: "five",
-      spacing: 28,
-    }),
-  ];
-  return cache;
+  throw new Error("Tvary ešte nie sú pripravené");
 }
 
 export function pieceCenter(piece: PieceDef): Point {
@@ -917,6 +795,26 @@ export function pieceCenter(piece: PieceDef): Point {
 }
 
 export function pieceBounds(piece: PieceDef) {
+  if (piece.mask) {
+    const ctx = piece.mask.getContext("2d");
+    if (ctx) {
+      const { data } = ctx.getImageData(0, 0, W, H);
+      let minX = W;
+      let minY = H;
+      let maxX = 0;
+      let maxY = 0;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (data[(y * W + x) * 4 + 3]! < 20) continue;
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+        }
+      }
+      if (maxX >= minX) return { minX, minY, maxX, maxY };
+    }
+  }
   const xs = piece.polygon.map((p) => p.x);
   const ys = piece.polygon.map((p) => p.y);
   return {

@@ -1,6 +1,14 @@
 import "./style.css";
 import Phaser from "phaser";
-import { getShapes, renderBackground, renderFullToy, startPopIt } from "@games/pop-it";
+import {
+  artImage,
+  getShapes,
+  loadArt,
+  prepareShapes,
+  renderFullToy,
+  SHAPE_IDS,
+  startPopIt,
+} from "@games/pop-it";
 import {
   gameAudio,
   loadState,
@@ -24,41 +32,35 @@ function applyLang(next: Lang): void {
   renderPortal();
 }
 
-function unicornCanvas(): HTMLCanvasElement {
-  const shape = getShapes().find((item) => item.id === "jednorozec") ?? getShapes()[0]!;
-  return renderFullToy(shape);
-}
-
 function renderPortal(): void {
   if (game) return;
-  const garden = renderBackground(430, 844);
   app.innerHTML = `
     <div class="shell">
-      <canvas class="garden" width="430" height="844"></canvas>
+      <img class="garden" src="/art/garden.jpg" alt="" />
       <div class="phone">
         <div class="lang" role="group" aria-label="Language">
+          <img class="lang-pill" src="/art/pill.png" alt="" />
           <button type="button" data-lang="sk" aria-pressed="${lang === "sk"}">${t(lang, "langSk")}</button>
           <button type="button" data-lang="en" aria-pressed="${lang === "en"}">${t(lang, "langEn")}</button>
         </div>
-        <div class="logo" aria-label="Pop-it">
-          <span>P</span><span>o</span><span>p</span><span>-</span><span>i</span><span>t</span>
-        </div>
+        <img class="logo" src="/art/logo.png" alt="Pop-it" />
         <div class="card">
+          <img class="cloud" src="/art/cloud.png" alt="" />
           <canvas id="hero" width="300" height="280"></canvas>
           <button class="play" type="button" aria-label="${t(lang, "play")}">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+            <img src="/art/play.png" alt="" />
           </button>
         </div>
-        <button class="gear" type="button" aria-label="${t(lang, "parentTitle")}">⚙</button>
+        <button class="gear" type="button" aria-label="${t(lang, "parentTitle")}">
+          <img src="/art/gear.png" alt="" />
+        </button>
       </div>
     </div>
   `;
 
-  const gardenCanvas = app.querySelector<HTMLCanvasElement>(".garden");
-  gardenCanvas?.getContext("2d")?.drawImage(garden, 0, 0);
   const hero = app.querySelector<HTMLCanvasElement>("#hero");
-  const art = unicornCanvas();
-  hero?.getContext("2d")?.drawImage(art, 0, 0);
+  const shape = getShapes().find((item) => item.id === "jednorozec") ?? getShapes()[0]!;
+  hero?.getContext("2d")?.drawImage(renderFullToy(shape), 0, 0);
 
   app.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((button) => {
     button.addEventListener("click", () => applyLang(button.dataset.lang as Lang));
@@ -126,5 +128,11 @@ function openParent(): void {
   });
 }
 
-document.documentElement.lang = lang;
-renderPortal();
+async function boot(): Promise<void> {
+  await loadArt();
+  prepareShapes(Object.fromEntries(SHAPE_IDS.map((id) => [id, artImage(`toy-${id}`)])));
+  document.documentElement.lang = lang;
+  renderPortal();
+}
+
+void boot();
