@@ -14,6 +14,7 @@ import {
   renderFullToy,
   renderPiece,
   renderPuzzleToy,
+  renderTrayCloud,
 } from "../draw";
 import { getShapes, pieceCenter, type ShapeDef } from "../shapes";
 
@@ -55,7 +56,8 @@ export class PlayScene extends Phaser.Scene {
   private hintGlow?: Phaser.GameObjects.Arc;
   private idleAt = 0;
   private toyX = 195;
-  private toyY = 300;
+  private toyY = 292;
+  private tray?: Phaser.GameObjects.Image;
 
   constructor() {
     super("play");
@@ -115,72 +117,107 @@ export class PlayScene extends Phaser.Scene {
         : renderFullToy(this.shape, this.popped);
     this.textures.addCanvas(key, canvas);
     if (this.toy) this.toy.destroy();
-    this.toy = this.add.image(this.toyX, this.toyY, key).setDisplaySize(300, 280);
+    this.toy = this.add.image(this.toyX, this.toyY, key).setDisplaySize(312, 292);
     this.toy.setData("key", key);
   }
 
   private spawnPieces(): void {
-    const trayY = 708;
     const count = this.shape.pieces.length;
-    const cloud = this.add.ellipse(195, trayY + 4, 352, count > 3 ? 188 : 156, 0xffffff, 0.82);
-    cloud.setStrokeStyle(0, 0xffffff);
+    const trayW = 360;
+    const trayH = count > 3 ? 214 : 168;
+    const trayY = 724;
+    if (!this.textures.exists("tray-cloud")) {
+      this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
+    } else {
+      this.textures.remove("tray-cloud");
+      this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
+    }
+    this.tray?.destroy();
+    this.tray = this.add.image(195, trayY, "tray-cloud").setDepth(1);
     this.pieces = [];
 
-    this.shape.pieces.forEach((piece, index) => {
-      const rendered = renderPiece(this.shape, piece);
+    const rendered = this.shape.pieces.map((piece) => {
+      const art = renderPiece(this.shape, piece);
       const key = `piece-${this.shape.id}-${piece.id}`;
       if (this.textures.exists(key)) this.textures.remove(key);
-      this.textures.addCanvas(key, rendered.canvas);
+      this.textures.addCanvas(key, art.canvas);
+      return { piece, key, width: art.width, height: art.height };
+    });
 
-      const cols = count <= 3 ? count : Math.ceil(count / 2);
-      const row = count <= 3 ? 0 : index < cols ? 0 : 1;
-      const col = count <= 3 ? index : index < cols ? index : index - cols;
-      const rowCount = count <= 3 ? count : row === 0 ? cols : count - cols;
-      const gapX = count <= 2 ? 130 : count === 3 ? 108 : count === 4 ? 100 : 96;
-      const homeX = 195 + (col - (rowCount - 1) / 2) * gapX;
-      const homeY = trayY - (count > 3 ? 34 : 8) + row * (count > 4 ? 70 : 78);
-      const maxSide = count <= 2 ? 128 : count === 3 ? 108 : count === 4 ? 92 : 70;
-      const scale = Math.min(1, maxSide / Math.max(rendered.width, rendered.height));
+    const rows =
+      count <= 3
+        ? [rendered]
+        : count === 4
+          ? [rendered.slice(0, 2), rendered.slice(2)]
+          : [rendered.slice(0, 2), rendered.slice(2)];
+    const gap = 14;
+    const innerW = 328;
+    const innerH = trayH - 40;
+    const rowGap = 12;
+    const rowHeights = rows.map((row) => Math.max(...row.map((item) => item.height)));
+    const contentWidths = rows.map((row) => row.reduce((sum, item) => sum + item.width, 0));
+    const scale = Math.min(
+      1,
+      ...rows.map((row, i) => (innerW - gap * (row.length - 1)) / contentWidths[i]!),
+      (innerH - rowGap * (rows.length - 1)) / rowHeights.reduce((sum, h) => sum + h, 0),
+    );
 
-      const sprite = this.add
-        .image(homeX, homeY, key)
-        .setScale(scale)
-        .setInteractive({ useHandCursor: true });
-      this.input.setDraggable(sprite);
+    const totalH =
+      rowHeights.reduce((sum, h) => sum + h, 0) * scale + rowGap * (rows.length - 1);
+    let cursorY = trayY - totalH / 2;
 
-      const center = pieceCenter(piece);
-      const slotX = this.toyX + (center.x - 150);
-      const slotY = this.toyY + (center.y - 140);
+    rows.forEach((row, rowIndex) => {
+      const rowH = rowHeights[rowIndex]! * scale;
+      const rowW = contentWidths[rowIndex]! * scale + gap * (row.length - 1);
+      let cursorX = 195 - rowW / 2;
+      const homeY = cursorY + rowH / 2;
+      row.forEach((item) => {
+        const drawW = item.width * scale;
+        const homeX = cursorX + drawW / 2;
+        cursorX += drawW + gap;
 
-      const view: PieceView = {
-        id: piece.id,
-        sprite,
-        homeX,
-        homeY,
-        slotX,
-        slotY,
-        placed: false,
-      };
-      this.pieces.push(view);
+        const sprite = this.add
+          .image(homeX, homeY, item.key)
+          .setScale(scale)
+          .setDepth(5)
+          .setInteractive({ useHandCursor: true });
+        this.input.setDraggable(sprite);
 
-      sprite.on("dragstart", () => {
-        if (view.placed || this.phase !== "puzzle") return;
-        sprite.setScale(scale * 1.08);
-        sprite.setDepth(20);
-        gameAudio.playClick();
+        const center = pieceCenter(item.piece);
+        const slotX = this.toyX + (center.x - 150) * (312 / 300);
+        const slotY = this.toyY + (center.y - 140) * (292 / 280);
+
+        const view: PieceView = {
+          id: item.piece.id,
+          sprite,
+          homeX,
+          homeY,
+          slotX,
+          slotY,
+          placed: false,
+        };
+        this.pieces.push(view);
+
+        sprite.on("dragstart", () => {
+          if (view.placed || this.phase !== "puzzle") return;
+          sprite.setScale(scale * 1.08);
+          sprite.setDepth(20);
+          gameAudio.playClick();
+        });
+        sprite.on("drag", (_pointer: Phaser.Input.Pointer, dragX: number, dragY: number) => {
+          if (view.placed || this.phase !== "puzzle") return;
+          sprite.setPosition(dragX, dragY);
+        });
+        sprite.on("dragend", () => {
+          if (view.placed || this.phase !== "puzzle") return;
+          sprite.setScale(scale);
+          sprite.setDepth(5);
+          const dist = Phaser.Math.Distance.Between(sprite.x, sprite.y, view.slotX, view.slotY);
+          if (dist <= SNAP) this.snapPiece(view);
+          else this.returnPiece(view);
+        });
       });
-      sprite.on("drag", (_pointer: Phaser.Input.Pointer, dragX: number, dragY: number) => {
-        if (view.placed || this.phase !== "puzzle") return;
-        sprite.setPosition(dragX, dragY);
-      });
-      sprite.on("dragend", () => {
-        if (view.placed || this.phase !== "puzzle") return;
-        sprite.setScale(scale);
-        sprite.setDepth(5);
-        const dist = Phaser.Math.Distance.Between(sprite.x, sprite.y, view.slotX, view.slotY);
-        if (dist <= SNAP) this.snapPiece(view);
-        else this.returnPiece(view);
-      });
+      cursorY += rowH + rowGap;
     });
   }
 
@@ -252,8 +289,8 @@ export class PlayScene extends Phaser.Scene {
     gameAudio.playPop();
     const bubble = this.shape.bubbles[index]!;
     const spark = this.add.circle(
-      this.toyX + (bubble.x - 150),
-      this.toyY + (bubble.y - 140),
+      this.toyX + (bubble.x - 150) * (this.toy.displayWidth / 300),
+      this.toyY + (bubble.y - 140) * (this.toy.displayHeight / 280),
       10,
       0xffffff,
       0.9,
@@ -408,11 +445,10 @@ export class PlayScene extends Phaser.Scene {
     this.overlay?.destroy();
     this.overlay = null;
     this.toy?.destroy();
+    this.tray?.destroy();
+    this.tray = undefined;
     for (const piece of this.pieces) piece.sprite.destroy();
     this.pieces = [];
-    this.children.list
-      .filter((obj) => obj instanceof Phaser.GameObjects.Ellipse)
-      .forEach((obj) => obj.destroy());
   }
 
   private exposeDebug(): void {
@@ -437,6 +473,10 @@ export class PlayScene extends Phaser.Scene {
         });
       },
       next: () => this.nextShape(),
+      startShape: (id: string) => {
+        const shape = getShapes().find((item) => item.id === id);
+        if (shape) this.startShape(shape);
+      },
       missFirst: () => {
         const piece = this.pieces.find((p) => !p.placed);
         if (!piece) return;

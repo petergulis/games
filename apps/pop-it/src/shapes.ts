@@ -12,6 +12,7 @@ export type Bubble = {
 export type PieceDef = {
   id: string;
   polygon: Point[];
+  tint: string;
 };
 
 export type ShapeDef = {
@@ -26,6 +27,8 @@ export type ShapeDef = {
 
 const W = 300;
 const H = 280;
+
+const PIECE_TINTS = ["#F4A29A", "#8FCBF0", "#C9B6EA", "#F6C7B0", "#BFE3D4"];
 
 function ellipsePath(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
   ctx.moveTo(cx + rx, cy);
@@ -169,7 +172,7 @@ function splitVertical(
   return Array.from({ length: count }, (_, i) => {
     const x0 = box.minX + i * width - (i === 0 ? pad : 0);
     const x1 = box.minX + (i + 1) * width + (i === count - 1 ? pad : 0);
-    return { id: `p${i}`, polygon: rect(x0, box.minY - pad, x1, box.maxY + pad) };
+    return { id: `p${i}`, polygon: rect(x0, box.minY - pad, x1, box.maxY + pad), tint: "" };
   });
 }
 
@@ -182,7 +185,7 @@ function splitHorizontal(
   return Array.from({ length: count }, (_, i) => {
     const y0 = box.minY + i * height - (i === 0 ? pad : 0);
     const y1 = box.minY + (i + 1) * height + (i === count - 1 ? pad : 0);
-    return { id: `p${i}`, polygon: rect(box.minX - pad, y0, box.maxX + pad, y1) };
+    return { id: `p${i}`, polygon: rect(box.minX - pad, y0, box.maxX + pad, y1), tint: "" };
   });
 }
 
@@ -203,7 +206,7 @@ function splitGrid(
       const x1 = box.minX + (c + 1) * w + (c === cols - 1 ? pad : 0);
       const y0 = box.minY + r * h - (r === 0 ? pad : 0);
       const y1 = box.minY + (r + 1) * h + (r === rows - 1 ? pad : 0);
-      pieces.push({ id: `p${n++}`, polygon: rect(x0, y0, x1, y1) });
+      pieces.push({ id: `p${n++}`, polygon: rect(x0, y0, x1, y1), tint: "" });
     }
   }
   return pieces;
@@ -216,11 +219,11 @@ function splitFive(box: { minX: number; minY: number; maxX: number; maxY: number
   const midX = (box.minX + box.maxX) / 2;
   const third = (box.maxX - box.minX) / 3;
   return [
-    { id: "p0", polygon: rect(box.minX - pad, box.minY - pad, midX, midY) },
-    { id: "p1", polygon: rect(midX, box.minY - pad, box.maxX + pad, midY) },
-    { id: "p2", polygon: rect(box.minX - pad, midY, box.minX + third, box.maxY + pad) },
-    { id: "p3", polygon: rect(box.minX + third, midY, box.minX + third * 2, box.maxY + pad) },
-    { id: "p4", polygon: rect(box.minX + third * 2, midY, box.maxX + pad, box.maxY + pad) },
+    { id: "p0", polygon: rect(box.minX - pad, box.minY - pad, midX, midY), tint: "" },
+    { id: "p1", polygon: rect(midX, box.minY - pad, box.maxX + pad, midY), tint: "" },
+    { id: "p2", polygon: rect(box.minX - pad, midY, box.minX + third, box.maxY + pad), tint: "" },
+    { id: "p3", polygon: rect(box.minX + third, midY, box.minX + third * 2, box.maxY + pad), tint: "" },
+    { id: "p4", polygon: rect(box.minX + third * 2, midY, box.maxX + pad, box.maxY + pad), tint: "" },
   ];
 }
 
@@ -238,14 +241,18 @@ type Build = {
 function buildShape(spec: Build): ShapeDef {
   const mask = silhouetteCanvas(spec.draw);
   const box = silhouetteBounds(mask);
-  const pieces =
+  const pieces = (
     spec.split === "five"
       ? splitFive(box)
       : spec.split === "v"
         ? splitVertical(box, spec.pieceCount)
         : spec.split === "h"
           ? splitHorizontal(box, spec.pieceCount)
-          : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount);
+          : splitGrid(box, 2, Math.ceil(spec.pieceCount / 2), spec.pieceCount)
+  ).map((piece, index) => ({
+    ...piece,
+    tint: PIECE_TINTS[index % PIECE_TINTS.length]!,
+  }));
   return {
     id: spec.id,
     name: spec.name,
@@ -253,7 +260,7 @@ function buildShape(spec: Build): ShapeDef {
     accent: spec.accent,
     draw: spec.draw,
     pieces,
-    bubbles: bubblesFromMask(mask, spec.spacing ?? 28, 11),
+    bubbles: bubblesFromMask(mask, spec.spacing ?? 30, 12),
   };
 }
 
@@ -280,7 +287,7 @@ export function getShapes(): ShapeDef[] {
       id: "srdce",
       name: { sk: "Srdce", en: "Heart" },
       fill: "#F4A29A",
-      accent: "#E48980",
+      accent: "#E89A90",
       draw: (ctx) => heartPath(ctx, 150, 148, 7.4),
       pieceCount: 2,
       split: "v",
