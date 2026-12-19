@@ -125,6 +125,58 @@ export class PlayScene extends Phaser.Scene {
     this.toy.setData("key", key);
   }
 
+  /** Hlava je vysoká; ostatné dieliky patria do mriežky vedľa nej, nie pod ňu. */
+  private layoutUnicornTray<T extends { piece: { id: string }; width: number; height: number }>(
+    rendered: T[],
+    areaTop: number,
+    areaBottom: number,
+  ): { item: T; x: number; y: number; scale: number }[] {
+    const head = rendered.find((item) => item.piece.id === "p0") ?? rendered[0]!;
+    const byId = (id: string) => rendered.find((item) => item.piece.id === id)!;
+    const topRow = [byId("p1"), byId("p2")];
+    const bottomRow = [byId("p3"), byId("p4")];
+    const gap = 14;
+    const areaLeft = 38;
+    const areaRight = 352;
+    const areaH = areaBottom - areaTop;
+
+    const headScale = Math.min(1.02, areaH / head.height, 118 / head.width);
+    const headW = head.width * headScale;
+    const headX = areaLeft + headW / 2;
+    const headY = areaTop + areaH / 2;
+
+    const gridLeft = areaLeft + headW + gap;
+    const gridW = areaRight - gridLeft;
+    const topH = Math.max(...topRow.map((item) => item.height));
+    const bottomH = Math.max(...bottomRow.map((item) => item.height));
+    const topW = topRow.reduce((sum, item) => sum + item.width, 0);
+    const bottomW = bottomRow.reduce((sum, item) => sum + item.width, 0);
+    const gridScale = Math.min(
+      1.02,
+      (gridW - gap) / topW,
+      (gridW - gap) / bottomW,
+      (areaH - gap) / (topH + bottomH),
+    );
+    const gridH = (topH + bottomH) * gridScale + gap;
+    let rowTop = areaTop + (areaH - gridH) / 2;
+    const slots: { item: T; x: number; y: number; scale: number }[] = [
+      { item: head, x: headX, y: headY, scale: headScale },
+    ];
+    for (const row of [topRow, bottomRow]) {
+      const rowH = Math.max(...row.map((item) => item.height)) * gridScale;
+      const rowW = row.reduce((sum, item) => sum + item.width, 0) * gridScale + gap;
+      let cursorX = gridLeft + (gridW - rowW) / 2;
+      const homeY = rowTop + rowH / 2;
+      for (const item of row) {
+        const drawW = item.width * gridScale;
+        slots.push({ item, x: cursorX + drawW / 2, y: homeY, scale: gridScale });
+        cursorX += drawW + gap;
+      }
+      rowTop += rowH + gap;
+    }
+    return slots;
+  }
+
   private paintSceneBg(withTray: boolean): void {
     const canvas = document.createElement("canvas");
     canvas.width = this.bgCanvas.width;
@@ -164,36 +216,40 @@ export class PlayScene extends Phaser.Scene {
 
     type Slot = { item: (typeof rendered)[number]; x: number; y: number; scale: number };
     const slots: Slot[] = [];
-    const rows =
-      count <= 3
-        ? [rendered]
-        : count === 4
-          ? [rendered.slice(0, 2), rendered.slice(2)]
-          : [rendered.slice(0, 2), rendered.slice(2, 5)];
-    const rowGap = 14;
-    const innerW = trayW - 40;
-    const rowHeights = rows.map((row) => Math.max(...row.map((item) => item.height)));
-    const contentWidths = rows.map((row) => row.reduce((sum, item) => sum + item.width, 0));
-    const scale = Math.min(
-      1.08,
-      ...rows.map((row, i) => (innerW - gap * (row.length - 1)) / contentWidths[i]!),
-      (areaH - rowGap * (rows.length - 1)) / rowHeights.reduce((sum, h) => sum + h, 0),
-    );
-    const totalH =
-      rowHeights.reduce((sum, h) => sum + h, 0) * scale + rowGap * (rows.length - 1);
-    let cursorY = areaTop + (areaH - totalH) / 2;
-    rows.forEach((row, rowIndex) => {
-      const rowH = rowHeights[rowIndex]! * scale;
-      const rowW = contentWidths[rowIndex]! * scale + gap * (row.length - 1);
-      let cursorX = 195 - rowW / 2;
-      const homeY = cursorY + rowH / 2;
-      row.forEach((item) => {
-        const drawW = item.width * scale;
-        slots.push({ item, x: cursorX + drawW / 2, y: homeY, scale });
-        cursorX += drawW + gap;
+    if (this.shape.id === "jednorozec" && rendered.length === 5) {
+      slots.push(...this.layoutUnicornTray(rendered, areaTop, areaBottom));
+    } else {
+      const rows =
+        count <= 3
+          ? [rendered]
+          : count === 4
+            ? [rendered.slice(0, 2), rendered.slice(2)]
+            : [rendered.slice(0, 2), rendered.slice(2, 5)];
+      const rowGap = 14;
+      const innerW = trayW - 40;
+      const rowHeights = rows.map((row) => Math.max(...row.map((item) => item.height)));
+      const contentWidths = rows.map((row) => row.reduce((sum, item) => sum + item.width, 0));
+      const scale = Math.min(
+        1.08,
+        ...rows.map((row, i) => (innerW - gap * (row.length - 1)) / contentWidths[i]!),
+        (areaH - rowGap * (rows.length - 1)) / rowHeights.reduce((sum, h) => sum + h, 0),
+      );
+      const totalH =
+        rowHeights.reduce((sum, h) => sum + h, 0) * scale + rowGap * (rows.length - 1);
+      let cursorY = areaTop + (areaH - totalH) / 2;
+      rows.forEach((row, rowIndex) => {
+        const rowH = rowHeights[rowIndex]! * scale;
+        const rowW = contentWidths[rowIndex]! * scale + gap * (row.length - 1);
+        let cursorX = 195 - rowW / 2;
+        const homeY = cursorY + rowH / 2;
+        row.forEach((item) => {
+          const drawW = item.width * scale;
+          slots.push({ item, x: cursorX + drawW / 2, y: homeY, scale });
+          cursorX += drawW + gap;
+        });
+        cursorY += rowH + rowGap;
       });
-      cursorY += rowH + rowGap;
-    });
+    }
 
     for (const slot of slots) {
       const { item, scale } = slot;
