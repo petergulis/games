@@ -160,13 +160,6 @@ function drawPieceBody(ctx: CanvasRenderingContext2D, shape: ShapeDef, piece: Pi
     drawBubble(ctx, bubble, false);
   }
   shape.decorate?.(ctx);
-  ctx.beginPath();
-  shape.draw(ctx);
-  ctx.clip();
-  pathPoly(ctx, piece.polygon);
-  ctx.strokeStyle = "rgba(255,255,255,0.55)";
-  ctx.lineWidth = 3;
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -380,24 +373,29 @@ export function renderTrayCloud(width: number, height: number): HTMLCanvasElemen
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D nie je dostupný");
+
+  const inset = 8;
+  const plateW = width - inset * 2;
+  const plateH = height - inset * 2;
+  const radius = Math.min(46, plateH * 0.28);
+
   ctx.save();
   ctx.shadowColor = "rgba(130, 150, 140, 0.28)";
   ctx.shadowBlur = 16;
   ctx.shadowOffsetY = 7;
   ctx.fillStyle = "rgba(255,255,255,0.98)";
-  const plateY = height * 0.62;
   ctx.beginPath();
-  ctx.ellipse(width * 0.5, plateY, width * 0.46, height * 0.28, 0, 0, Math.PI * 2);
+  ctx.roundRect(inset, inset, plateW, plateH, radius);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(width * 0.2, plateY + 4, width * 0.16, height * 0.2, 0, 0, Math.PI * 2);
-  ctx.ellipse(width * 0.8, plateY + 4, width * 0.16, height * 0.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(width * 0.18, height * 0.5, width * 0.12, height * 0.28, 0, 0, Math.PI * 2);
+  ctx.ellipse(width * 0.82, height * 0.5, width * 0.12, height * 0.28, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
   ctx.beginPath();
-  ctx.ellipse(width * 0.5, plateY - height * 0.08, width * 0.28, height * 0.08, 0, 0, Math.PI * 2);
+  ctx.ellipse(width * 0.5, inset + plateH * 0.22, plateW * 0.28, plateH * 0.1, 0, 0, Math.PI * 2);
   ctx.fill();
   return canvas;
 }

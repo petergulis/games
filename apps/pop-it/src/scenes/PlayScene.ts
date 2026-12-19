@@ -58,7 +58,9 @@ export class PlayScene extends Phaser.Scene {
   private idleAt = 0;
   private toyX = 195;
   private toyY = 286;
-  private tray?: Phaser.GameObjects.Image;
+  private bgImage!: Phaser.GameObjects.Image;
+  private bgCanvas!: HTMLCanvasElement;
+  private trayBox: { x: number; y: number; w: number; h: number } | null = null;
   private glow?: Phaser.GameObjects.Image;
 
   constructor() {
@@ -71,9 +73,9 @@ export class PlayScene extends Phaser.Scene {
 
   create(): void {
     const { width, height } = this.scale;
-    const bg = renderBackground(width, height);
-    this.textures.addCanvas("bg", bg);
-    this.add.image(width / 2, height / 2, "bg");
+    this.bgCanvas = renderBackground(width, height);
+    this.textures.addCanvas("bg", this.bgCanvas);
+    this.bgImage = this.add.image(width / 2, height / 2, "bg");
 
     this.hud = this.add.container(0, 0);
     this.drawHud();
@@ -123,15 +125,28 @@ export class PlayScene extends Phaser.Scene {
     this.toy.setData("key", key);
   }
 
+  private paintSceneBg(withTray: boolean): void {
+    const canvas = document.createElement("canvas");
+    canvas.width = this.bgCanvas.width;
+    canvas.height = this.bgCanvas.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D nie je dostupný");
+    ctx.drawImage(this.bgCanvas, 0, 0);
+    if (withTray && this.trayBox) {
+      ctx.drawImage(renderTrayCloud(this.trayBox.w, this.trayBox.h), this.trayBox.x, this.trayBox.y);
+    }
+    if (this.textures.exists("bg")) this.textures.remove("bg");
+    this.textures.addCanvas("bg", canvas);
+    this.bgImage.setTexture("bg");
+  }
+
   private spawnPieces(): void {
     const count = this.shape.pieces.length;
-    const trayW = 372;
-    const trayH = count > 3 ? 236 : 188;
-    const trayY = 724;
-    if (this.textures.exists("tray-cloud")) this.textures.remove("tray-cloud");
-    this.textures.addCanvas("tray-cloud", renderTrayCloud(trayW, trayH));
-    this.tray?.destroy();
-    this.tray = this.add.image(195, trayY, "tray-cloud").setDepth(1);
+    const trayW = 366;
+    const trayH = count > 3 ? 312 : 248;
+    const trayTop = count > 3 ? 508 : 568;
+    this.trayBox = { x: (390 - trayW) / 2, y: trayTop, w: trayW, h: trayH };
+    this.paintSceneBg(true);
     this.pieces = [];
 
     const rendered = this.shape.pieces.map((piece) => {
@@ -142,9 +157,9 @@ export class PlayScene extends Phaser.Scene {
       return { piece, key, width: art.width, height: art.height };
     });
 
-    const gap = 20;
-    const areaTop = 556;
-    const areaBottom = 808;
+    const gap = 16;
+    const areaTop = trayTop + 22;
+    const areaBottom = trayTop + trayH - 22;
     const areaH = areaBottom - areaTop;
 
     type Slot = { item: (typeof rendered)[number]; x: number; y: number; scale: number };
@@ -155,8 +170,8 @@ export class PlayScene extends Phaser.Scene {
         : count === 4
           ? [rendered.slice(0, 2), rendered.slice(2)]
           : [rendered.slice(0, 2), rendered.slice(2, 5)];
-    const rowGap = 18;
-    const innerW = 346;
+    const rowGap = 14;
+    const innerW = trayW - 40;
     const rowHeights = rows.map((row) => Math.max(...row.map((item) => item.height)));
     const contentWidths = rows.map((row) => row.reduce((sum, item) => sum + item.width, 0));
     const scale = Math.min(
@@ -270,7 +285,7 @@ export class PlayScene extends Phaser.Scene {
     this.phase = "pop";
     this.overlay?.destroy();
     this.overlay = null;
-    this.tray?.setVisible(true);
+    this.paintSceneBg(true);
     this.hud.setVisible(true);
     this.refreshHud();
     this.drawToy();
@@ -378,7 +393,7 @@ export class PlayScene extends Phaser.Scene {
       duration: 280,
       yoyo: true,
     });
-    this.tray?.setVisible(false);
+    this.paintSceneBg(false);
 
     if (withNext) {
       const btn = this.add.container(width / 2, height - 92);
@@ -485,8 +500,8 @@ export class PlayScene extends Phaser.Scene {
     this.overlay?.destroy();
     this.overlay = null;
     this.toy?.destroy();
-    this.tray?.destroy();
-    this.tray = undefined;
+    this.trayBox = null;
+    this.paintSceneBg(false);
     this.glow?.destroy();
     this.glow = undefined;
     for (const piece of this.pieces) piece.sprite.destroy();
