@@ -1,0 +1,21 @@
+{
+  "name": "games",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Rodinné PWA hry. Prvá hra je Pop-it.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @games/portal",
+    "dev:pop-it": "npm run dev -w @games/pop-it",
+    "build": "npm run build -w @games/portal && npm run build -w @games/pop-it",
+    "preview": "npm run preview -w @games/portal",
+    "test": "npm run test -w @games/shared && npm run test -w @games/pop-it",
+    "typecheck": "npm run typecheck -w @games/shared && npm run typecheck -w @games/pop-it && npm run typecheck -w @games/portal"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
