@@ -1,0 +1,22 @@
+{
+  "name": "@games/portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview --host --port 4173",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@games/pop-it": "*",
+    "@games/shared": "*",
+    "phaser": "4.3.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
