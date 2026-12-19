@@ -359,11 +359,20 @@ export class PlayScene extends Phaser.Scene {
       if (this.phase !== "pop") return;
       const localX = (pointer.x - this.toyX) / (this.toy.displayWidth / 300) + 150;
       const localY = (pointer.y - this.toyY) / (this.toy.displayHeight / 280) + 140;
+      // Jeden dotyk prsta popne len najbližšiu bodku. Dosah zodpovedá prstu dieťaťa na mobile.
+      const canvasScale = this.toy.displayWidth / 300;
+      const reach = 28 / canvasScale;
+      let best = -1;
+      let bestD = Infinity;
       this.shape.bubbles.forEach((bubble, index) => {
         if (this.popped.has(index)) return;
         const d = Phaser.Math.Distance.Between(localX, localY, bubble.x, bubble.y);
-        if (d <= bubble.r + 8) this.popBubble(index);
+        if (d < bestD) {
+          bestD = d;
+          best = index;
+        }
       });
+      if (best >= 0 && bestD <= reach) this.popBubble(best);
     });
   }
 

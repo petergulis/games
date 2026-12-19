@@ -112,7 +112,7 @@ export function renderPuzzleToy(shape: ShapeDef, placed: Set<string>): HTMLCanva
   if (!ctx) throw new Error("Canvas 2D nie je dostupný");
 
   ctx.save();
-  ctx.globalAlpha = 0.84;
+  ctx.globalAlpha = 0.5;
   drawToy(ctx, shape);
   ctx.restore();
 
