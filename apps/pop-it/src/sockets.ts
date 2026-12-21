@@ -15,7 +15,7 @@ export const SOCKET_RADIUS: Record<string, number> = {
   hrib: 16,
   balon: 17,
   kacka: 17,
-  motyl: 20,
+  motyl: 18,
   hviezda: 24,
   zmrzlina: 21,
   domcek: 23,
