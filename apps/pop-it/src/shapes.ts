@@ -790,6 +790,11 @@ export const SHAPE_IDS = [
   "hrib",
   "balon",
   "kacka",
+  "motyl",
+  "hviezda",
+  "zmrzlina",
+  "domcek",
+  "jednorozec",
 ] as const;
 
 let cache: ShapeDef[] | null = null;
@@ -814,6 +819,11 @@ const SHAPE_META: Record<
   hrib: { name: { sk: "Hríb", en: "Mushroom" }, fill: "#F4A29A", accent: "#F6C7B0", pieceCount: 2, split: "h" },
   balon: { name: { sk: "Balón", en: "Balloon" }, fill: "#C9B6EA", accent: "#B09AD4", pieceCount: 2, split: "v" },
   kacka: { name: { sk: "Kačka", en: "Duck" }, fill: "#F6D98A", accent: "#F0BFA8", pieceCount: 3, split: "v" },
+  motyl: { name: { sk: "Motýľ", en: "Butterfly" }, fill: "#C9B6EA", accent: "#B09AD4", pieceCount: 4, split: "grid" },
+  hviezda: { name: { sk: "Hviezda", en: "Star" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 2, split: "v" },
+  zmrzlina: { name: { sk: "Zmrzlina", en: "Ice cream" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 3, split: "h" },
+  domcek: { name: { sk: "Domček", en: "House" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 4, split: "grid" },
+  jednorozec: { name: { sk: "Jednorožec", en: "Unicorn" }, fill: "#BFE3D4", accent: "#F0BFA8", pieceCount: 5, split: "unicorn" },
 };
 
 function fitToy(image: HTMLImageElement): { canvas: HTMLCanvasElement; mask: ImageData } {
