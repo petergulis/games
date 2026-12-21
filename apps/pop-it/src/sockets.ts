@@ -15,11 +15,11 @@ export const SOCKET_RADIUS: Record<string, number> = {
   hrib: 16,
   balon: 17,
   kacka: 17,
-  motyl: 17,
-  hviezda: 17,
-  zmrzlina: 16,
-  domcek: 18,
-  jednorozec: 16,
+  motyl: 24,
+  hviezda: 24,
+  zmrzlina: 21,
+  domcek: 23,
+  jednorozec: 21,
 };
 
 export const SOCKETS: Record<string, ReadonlyArray<readonly [number, number]>> = {
