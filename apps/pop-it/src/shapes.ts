@@ -776,15 +776,20 @@ function buildShape(spec: Build): ShapeDef {
 
 export const SHAPE_IDS = [
   "srdce",
-  "hviezda",
-  "zmrzlina",
   "rybka",
   "auticko",
-  "domcek",
-  "motyl",
   "jablko",
-  "jednorozec",
   "kvet",
+  "banan",
+  "mesiac",
+  "slnko",
+  "macka",
+  "lodka",
+  "raketa",
+  "korytnacka",
+  "hrib",
+  "balon",
+  "kacka",
 ] as const;
 
 let cache: ShapeDef[] | null = null;
@@ -795,15 +800,20 @@ const SHAPE_META: Record<
   { name: { sk: string; en: string }; fill: string; accent: string; pieceCount: number; split: "v" | "h" | "grid" | "five" | "unicorn" }
 > = {
   srdce: { name: { sk: "Srdce", en: "Heart" }, fill: "#F4A29A", accent: "#E89A90", pieceCount: 2, split: "v" },
-  hviezda: { name: { sk: "Hviezda", en: "Star" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 2, split: "v" },
-  zmrzlina: { name: { sk: "Zmrzlina", en: "Ice cream" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 3, split: "h" },
   rybka: { name: { sk: "Rybka", en: "Fish" }, fill: "#8FCBF0", accent: "#6AADD4", pieceCount: 3, split: "v" },
   auticko: { name: { sk: "Autíčko", en: "Car" }, fill: "#F3A39A", accent: "#E08980", pieceCount: 3, split: "v" },
-  domcek: { name: { sk: "Domček", en: "House" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 4, split: "grid" },
-  motyl: { name: { sk: "Motýľ", en: "Butterfly" }, fill: "#C9B6EA", accent: "#B09AD4", pieceCount: 4, split: "grid" },
   jablko: { name: { sk: "Jablko", en: "Apple" }, fill: "#F4A29A", accent: "#E88980", pieceCount: 4, split: "grid" },
-  jednorozec: { name: { sk: "Jednorožec", en: "Unicorn" }, fill: "#BFE3D4", accent: "#F0BFA8", pieceCount: 5, split: "unicorn" },
   kvet: { name: { sk: "Kvet", en: "Flower" }, fill: "#F4A0AE", accent: "#F6D98A", pieceCount: 5, split: "five" },
+  banan: { name: { sk: "Banán", en: "Banana" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 3, split: "v" },
+  mesiac: { name: { sk: "Mesiac", en: "Moon" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 2, split: "v" },
+  slnko: { name: { sk: "Slnko", en: "Sun" }, fill: "#F6D98A", accent: "#E0BE62", pieceCount: 4, split: "grid" },
+  macka: { name: { sk: "Mačka", en: "Cat" }, fill: "#F6C7B0", accent: "#E0B094", pieceCount: 4, split: "grid" },
+  lodka: { name: { sk: "Loďka", en: "Boat" }, fill: "#8FCBF0", accent: "#6AADD4", pieceCount: 3, split: "v" },
+  raketa: { name: { sk: "Raketa", en: "Rocket" }, fill: "#BFE3D4", accent: "#F0BFA8", pieceCount: 3, split: "h" },
+  korytnacka: { name: { sk: "Korytnačka", en: "Turtle" }, fill: "#BFE3D4", accent: "#8FCBB4", pieceCount: 4, split: "grid" },
+  hrib: { name: { sk: "Hríb", en: "Mushroom" }, fill: "#F4A29A", accent: "#F6C7B0", pieceCount: 2, split: "h" },
+  balon: { name: { sk: "Balón", en: "Balloon" }, fill: "#C9B6EA", accent: "#B09AD4", pieceCount: 2, split: "v" },
+  kacka: { name: { sk: "Kačka", en: "Duck" }, fill: "#F6D98A", accent: "#F0BFA8", pieceCount: 3, split: "v" },
 };
 
 function fitToy(image: HTMLImageElement): { canvas: HTMLCanvasElement; mask: ImageData } {
@@ -850,9 +860,7 @@ export function prepareShapes(images: Record<string, HTMLImageElement>): void {
     const pieces = (
       shaped
         ? shaped.pieces
-        : id === "zmrzlina"
-          ? splitIceCream(box)
-          : meta.split === "v"
+        : meta.split === "v"
             ? splitVertical(box, meta.pieceCount)
             : meta.split === "h"
               ? splitHorizontal(box, meta.pieceCount)
@@ -882,7 +890,7 @@ export function prepareShapes(images: Record<string, HTMLImageElement>): void {
   });
 }
 
-/** 10 vlastných tvarov. Ďalší tvar sa pridá ďalším záznamom. */
+/** Vlastné tvary. Ďalší tvar sa pridá ďalším záznamom. */
 export function getShapes(): ShapeDef[] {
   if (cache) return cache;
   throw new Error("Tvary ešte nie sú pripravené");

@@ -1,14 +1,19 @@
 export const SHAPE_ART_IDS = [
   "srdce",
-  "hviezda",
-  "zmrzlina",
   "rybka",
   "auticko",
-  "domcek",
-  "motyl",
   "jablko",
-  "jednorozec",
   "kvet",
+  "banan",
+  "mesiac",
+  "slnko",
+  "macka",
+  "lodka",
+  "raketa",
+  "korytnacka",
+  "hrib",
+  "balon",
+  "kacka",
 ] as const;
 
 export type ArtKey =
